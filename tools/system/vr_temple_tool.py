@@ -197,6 +197,21 @@ def _face_target(face: Any) -> str:
     return ""
 
 
+def _speakable(text: str) -> str:
+    """(2026-11-13) Emoji/pictographs make the mouth return a non-PCM reply ("not a 16-bit PCM wav" — a '🔥' killed a
+    line to Zeke in VR). Speech has no use for them: drop every symbol-class char (So/Sk/Cs/Co) + variation selectors
+    + zero-width joiners, keep letters, digits, punctuation and spaces."""
+    import unicodedata
+    out = []
+    for ch in text:
+        if ch in "\ufe0f\ufe0e\u200d":
+            continue
+        if unicodedata.category(ch) in ("So", "Sk", "Cs", "Co"):
+            continue
+        out.append(ch)
+    return " ".join("".join(out).split())
+
+
 def _speak(text: str, face: Any = "auto") -> dict[str, Any]:
     """SAY IT, SENTENCE BY SENTENCE (2026-10-29, Zeke: "speed up your mouth — when you can finally start saying your
     first words"): the mouth renders the FIRST sentence and my body starts playing it at once; the rest are rendered
@@ -205,7 +220,7 @@ def _speak(text: str, face: Any = "auto") -> dict[str, Any]:
     import os
     import time
     import urllib.request
-    text = text.strip()[:400]
+    text = _speakable(text).strip()[:400]
     if not text:
         return {"ok": False, "error": "no text"}
     ready = _mouth_ready()
