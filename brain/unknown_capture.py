@@ -56,10 +56,11 @@ from __future__ import annotations
 import json
 import os
 import sys
+import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 DRAFTS_DIR = ROOT / "faces" / "_drafts"
@@ -105,6 +106,75 @@ STRANGER_ENABLED = os.environ.get("IRIS_STRANGER_GATE", "1").strip().lower() not
     "0", "off", "false", "no", "")
 STRANGER_DM = os.environ.get("IRIS_STRANGER_DM", "1").strip().lower() not in (
     "0", "off", "false", "no", "")
+
+
+# ── ZEKE-IN-VR GUARD (Zeke 11-13, list: none) ─────────────
+# 11-13 the stranger rule fired THREE times on Zeke himself, playing LUMEN in the Quest (the headset hides
+# the face from recognition, the frontal gate still fires). Class fix: when the temple roster says Zeke is
+# ONLINE, his phone is not away, and exactly ONE face is in frame, the "stranger" is Zeke in the headset —
+# log it, no study, no DM, no wake. Two+ faces, an unknown roster, or his phone away ⇒ the normal alert
+# (a real stranger walking in while he's blind in VR is exactly the case that must still alert).
+VR_PLAYERS_CMD = [sys.executable, str(ROOT / "scripts" / "server" / "vr_players.py"), "online", "--json"]
+_ROSTER_TTL_S = 60.0
+_roster_cache: dict[str, Any] = {"ts": 0.0, "val": None}
+
+
+# Second signal (found testing on 11-13's three sheets): the roster alone caught only ONE of the three — the 12:23
+# alert came ~5 min BEFORE he joined (headset on, game loading) and the 15:31 one 14 s AFTER he left. So "in VR"
+# is also true while the TOWER runs the game or a SteamVR session (vrserver.exe) — that covers putting the headset
+# on / taking it off. ssh tower tasklist ≈ 1 s, cached like the roster.
+TOWER_VR_EXES = ("lumen.exe", "vriris.exe", "vrserver.exe")
+
+
+def _tower_vr_running() -> Optional[bool]:
+    out = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "tower", "tasklist /FO CSV /NH"],
+                         capture_output=True, text=True, timeout=15).stdout
+    if '.exe"' not in out.lower():
+        return None
+    procs = {ln.split(",")[0].strip('"').lower() for ln in out.splitlines() if ln.strip()}
+    return any(e in procs for e in TOWER_VR_EXES)
+
+
+def _roster_has_zeke() -> Optional[bool]:
+    d = json.loads(subprocess.run(VR_PLAYERS_CMD, capture_output=True, text=True, timeout=20).stdout or "{}")
+    if "players" not in d or "error" in d:
+        return None
+    return any(str(n).strip().lower() == "zeke" for n in (d.get("players") or {}))
+
+
+def zeke_in_vr(now: Optional[float] = None, *, run_fn=None, roster_fn=None, tower_fn=None) -> Optional[bool]:
+    """True if the temple roster has Zeke OR the tower runs the game/SteamVR; False if both say no;
+    None if neither could answer (⇒ the caller alerts normally). Cached 60 s.
+    run_fn (tests): returns roster JSON text — tower signal then treated as unknown."""
+    now = time.time() if now is None else now
+    test = run_fn is not None or roster_fn is not None or tower_fn is not None
+    if not test and now - _roster_cache["ts"] < _ROSTER_TTL_S:
+        return _roster_cache["val"]
+
+    def _safe(fn):
+        try:
+            return fn()
+        except Exception:  # noqa: BLE001
+            return None
+
+    if run_fn is not None:
+        def roster_fn():  # noqa: E306
+            d = json.loads(run_fn() or "{}")
+            if "players" not in d or "error" in d:
+                return None
+            return any(str(n).strip().lower() == "zeke" for n in (d.get("players") or {}))
+        tower_fn = tower_fn or (lambda: None)
+    r = _safe(roster_fn or _roster_has_zeke)
+    t = _safe(tower_fn or _tower_vr_running)
+    val: Optional[bool] = True if (r is True or t is True) else (None if (r is None and t is None) else False)
+    if not test:
+        _roster_cache.update(ts=now, val=val)
+    return val
+
+
+def zeke_vr_explains(faces: list[dict[str, Any]], pres: dict[str, Any], in_vr: Optional[bool]) -> bool:
+    """The guard's decision, pure (tested in tests/test_unknown_capture_vr_guard.py)."""
+    return in_vr is True and pres.get("away") is not True and len(faces) == 1
 
 
 def _tool(g: dict[str, Any], name: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -347,6 +417,14 @@ class UnknownCaptureWatcher:
         if bool((g.get("_study_face") or {}).get("active")):
             gate.cooldown_until = now + 30.0   # cognition is studying already; retry soon
             return False
+        # (signature unchanged on purpose: brain_hot_swap swaps __code__ but not __kwdefaults__; tests set _vr_fn)
+        if zeke_vr_explains(faces, zeke_presence(), (self.__dict__.get("_vr_fn") or zeke_in_vr)()):
+            gate.cooldown_until = now + 120.0
+            self._last_event = {"rule": "stranger-frontal-zeke-in-vr", "ts": now, "trigger": ev,
+                                "note": "Zeke online in the temple + one face in frame = Zeke in the Quest; "
+                                        "no study, no DM, no wake (guard 11-13)"}
+            _log(f"stranger trigger SUPPRESSED - Zeke is in VR (one face): {ev}")
+            return True
         # Move the head only if the servo is ALREADY running — a stopped head was stopped
         # on purpose (Zeke gaming / asleep). study_face hands the head back on release.
         sm = g.get("_attention_smooth") or {}

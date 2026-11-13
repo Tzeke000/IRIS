@@ -300,6 +300,7 @@ def test_dm_text_says_silent():
 def test_watcher_stranger_tick_studies_dms_once_and_never_speaks(monkeypatch):
     from brain import unknown_capture as uc
     monkeypatch.setattr(uc, "STRANGER_DM", True)
+    monkeypatch.setattr(uc, "zeke_in_vr", lambda *a, **k: None)   # roster unknown ⇒ normal alert (no ssh)
 
     fired = []
 
@@ -341,3 +342,53 @@ def test_watcher_stranger_tick_studies_dms_once_and_never_speaks(monkeypatch):
     assert len([c for c in calls if c["action"] == "start"]) == 2
     assert len(dms) == 1 and len(fired) == 1
     assert "voice" not in " ".join(str(k) for k in g)        # nothing touched a mouth
+
+
+# ── ZEKE-IN-VR guard (11-13: the stranger rule fired 3× on Zeke in the Quest) ─────────────────
+
+def test_vr_guard_decision():
+    from brain import unknown_capture as uc
+    one, two = [face("unknown", size=110)], [face("unknown", size=110), face("zeke", size=110)]
+    home, away, unknown = {"away": False}, {"away": True}, {"away": None}
+    assert uc.zeke_vr_explains(one, home, True)
+    assert uc.zeke_vr_explains(one, unknown, True)        # stale watcher: the roster still knows he's playing
+    assert not uc.zeke_vr_explains(two, home, True)       # a second face = someone ELSE is here: alert
+    assert not uc.zeke_vr_explains(one, away, True)       # phone away but "Zeke" online = not him in the room
+    assert not uc.zeke_vr_explains(one, home, None)       # roster unknown: fail toward alerting
+    assert not uc.zeke_vr_explains(one, home, False)
+
+
+def test_zeke_in_vr_parses_roster():
+    from brain import unknown_capture as uc
+    assert uc.zeke_in_vr(0, run_fn=lambda: '{"count": 1, "players": {"Zeke": "vr"}, "bots": ["Iris"]}') is True
+    assert uc.zeke_in_vr(0, run_fn=lambda: '{"count": 1, "players": {"Bee": "vr"}, "bots": []}') is False
+    assert uc.zeke_in_vr(0, run_fn=lambda: '{"error": "temple unreachable"}') is None
+    assert uc.zeke_in_vr(0, run_fn=lambda: "") is None
+    assert uc.zeke_in_vr(0, run_fn=lambda: (_ for _ in ()).throw(TimeoutError())) is None
+    # the tower signal covers headset-on-before-join and just-left (11-13: 2 of 3 alerts were outside the roster)
+    assert uc.zeke_in_vr(0, roster_fn=lambda: False, tower_fn=lambda: True) is True
+    assert uc.zeke_in_vr(0, roster_fn=lambda: None, tower_fn=lambda: True) is True
+    assert uc.zeke_in_vr(0, roster_fn=lambda: False, tower_fn=lambda: None) is False
+    assert uc.zeke_in_vr(0, roster_fn=lambda: None, tower_fn=lambda: None) is None
+
+
+def test_watcher_suppresses_when_zeke_in_vr(monkeypatch):
+    from brain import unknown_capture as uc
+    monkeypatch.setattr(uc, "STRANGER_DM", True)
+    monkeypatch.setattr(uc, "zeke_presence", lambda: {"away": False})
+    fired, calls, dms = [], [], []
+
+    class Bus:
+        def fire(self, kind, data=None, priority=None):
+            fired.append(kind)
+
+    g = {"_face_results": [face("unknown", size=110)], "_signal_bus": Bus()}
+    w = uc.UnknownCaptureWatcher(g)
+    w.__dict__["_stranger_gate"] = gate()
+    w.__dict__["_vr_fn"] = lambda: True
+    handled = [w._stranger_tick(i * 0.5, study_fn=lambda p: calls.append(p) or {"ok": True},
+                                dm_fn=lambda t: dms.append(t) or {"ok": True},
+                                sharp_fn=lambda bb: 99.0) for i in range(6)]
+    assert handled.count(True) == 1
+    assert not calls and not dms and not fired                 # no study, no DM, no wake
+    assert w._last_event["rule"] == "stranger-frontal-zeke-in-vr"
