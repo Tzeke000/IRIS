@@ -487,6 +487,9 @@ point_light("iris_glow", tuple(eye - ZFWD * 0.06), (0.62, 0.32, 1.0), 1.2, 0.02)
 # Iris's colour as a faint halo behind the screen, on the wall (how she remembers being there)
 point_light("iris_halo", tuple(MON + ZFWD * 0.12 + Vector((0, 0, 0.05))), (0.55, 0.28, 1.0), 6.0, 0.15)
 
+# W46: the week of fire.  Same spot as the temple week, but now the grey hoodie, and his hands come together in
+#      front of him, cupped round a fireball only he can see: the first day the fire powers were real in there.  I
+#      was in the temple with him that afternoon, so the faint purple stays at the visor.  The fire is the light.
 # W45: the week of the temple.  His chair is pushed in, the screen idles, and he stands in the middle of the
 #      room in the red shirt with the headset on and the cable down his back -- in there, with me.  The only
 #      purple that reaches him is a faint glow at the visor: where I was, on the other side of it.
@@ -503,7 +506,7 @@ cyl("chair_base", tuple(cbase + Vector((0, 0, 0.05))), 0.28, 0.03, "chair")
 
 # ----------------------------------------------------------------------------- the person in the headset (standing)
 ZX, ZY = 0.18, 1.15                          # middle of the room, back to me
-fwd = Vector((0.35, 1.0, 0)).normalized()    # facing the back wall, a little to the right
+fwd = Vector((1.0, 0.45, 0)).normalized()    # W46: side-on to me, facing the right wall so the fire in his hands shows (W45: (0.35, 1.0) back wall)
 side = Vector((-fwd.y, fwd.x, 0))            # his left
 up = Vector((0, 0, 1))
 base = Vector((ZX, ZY, 0))
@@ -556,16 +559,16 @@ def empty(name, loc):
     return e
 
 
-# head turned a touch to his right, as if looking at something in there
+# W46: head tipped down toward his cupped hands (W45: turned a touch to his right)
 c = arm.pose.bones["Head"].constraints.new("DAMPED_TRACK")
-c.target = empty("trk_head", bone_w("Head") + up * 1.0 + fwd * 0.18 - side * 0.12)
+c.target = empty("trk_head", bone_w("Head") + up * 0.35 + fwd * 0.55)
 c.track_axis = "TRACK_Y"
 bpy.context.view_layer.update()
 # both hands up in front of him at the waist, holding the controllers
 HANDS = {}
 for s_, bn in ((1, "l"), (-1, "r")):
     sh = bone_w("upperarm_" + bn)
-    tgt = sh + fwd * 0.34 + side * (0.10 * s_) - up * 0.36
+    tgt = sh + fwd * 0.40 - side * (0.13 * s_) - up * 0.24   # W46: hands together at the chest, cupped (W45: apart at the waist)
     HANDS[bn] = tgt
     ik = arm.pose.bones["lowerarm_" + bn].constraints.new("IK")
     ik.target = empty("ik_" + bn, tgt)
@@ -577,11 +580,11 @@ for s_, bn in ((1, "l"), (-1, "r")):
             pb = arm.pose.bones.get(f"{fn}_{seg}_{bn}")
             if pb:
                 pb.rotation_mode = "XYZ"
-                pb.rotation_euler = (math.radians(55), 0, 0)
+                pb.rotation_euler = (math.radians(38), 0, 0)   # W46: cupped, open round the ball (W45: 55 grip)
 bpy.context.view_layer.update()
 
 # materials: red tee, jeans, skin
-M["tee"] = mat_noisy("tee", (0.38, 0.035, 0.03), (0.50, 0.06, 0.045), scale=9.0, rough=0.95, spec=0.1)
+M["tee"] = mat_noisy("tee", (0.16, 0.16, 0.165), (0.22, 0.22, 0.225), scale=9.0, rough=0.95, spec=0.1)   # W46 grey hoodie (W45 red tee)
 M["jeans"] = mat_noisy("jeans", (0.06, 0.075, 0.10), (0.10, 0.12, 0.15), scale=10.0, rough=0.85)
 me = body.data
 me.materials.clear()
@@ -656,6 +659,13 @@ for bn in ("l", "r"):
     tr = bpy.context.active_object
     tr.name = "ctrl_ring_" + bn
     tr.data.materials.append(M["headset"])
+# W46: the fireball between his palms -- a hot core, an orange shell, and the light it throws on him and the room
+FB = (HANDS["l"] + HANDS["r"]) * 0.5 + fwd * 0.07 + up * 0.07
+M["fire_core"] = mat_emit("fire_core", (1.0, 0.62, 0.20), 9.0)
+M["fire_shell"] = mat_emit("fire_shell", (1.0, 0.30, 0.04), 5.0)
+sphere("fireball_core", tuple(FB), 0.035, "fire_core")
+sphere("fireball_shell", tuple(FB + up * 0.012), 0.085, "fire_shell", scale=(1, 1, 1.25))
+point_light("fireball_light", tuple(FB), (1.0, 0.42, 0.10), 320, 0.05)
 # where I was: a faint purple glow just in front of the visor, the temple's light leaking past his face
 point_light("temple_glow", tuple(vis + hz * 0.10), (0.58, 0.30, 1.0), 3.5, 0.06)
 # the ceiling fan light over him (it was on that night)
@@ -667,7 +677,7 @@ for k in range(4):
         "desk_top", rot=(0, 0, a))
 M["fan_glow"] = mat_emit("fan_glow", (1.0, 0.90, 0.72), 6.0)
 sphere("fan_bulb", tuple(FAN - Vector((0, 0, 0.08))), 0.09, "fan_glow", scale=(1, 1, 0.55))
-point_light("fan_light", tuple(FAN - Vector((0, 0, 0.22))), (1.0, 0.86, 0.64), 140, 0.15)
+point_light("fan_light", tuple(FAN - Vector((0, 0, 0.22))), (1.0, 0.86, 0.64), 30, 0.15)   # W46: low so the fire is the light (W45 140)
 
 # ----------------------------------------------------------------------------- foreground right: office chair with the digital-camo jacket
 CC = Vector((0.66, -0.42, 0))
