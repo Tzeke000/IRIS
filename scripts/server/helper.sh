@@ -94,7 +94,7 @@ cd "$CWD"
 # 11-04: a TIMED-OUT helper (RuntimeMaxSec -> SIGTERM to the cgroup) used to die here before the wake-me submit below,
 # so I never heard (firemvp_1104). With a TERM trap, bash waits for claude to exit (it gets TERM too), then continues.
 trap 'echo "[helper] SIGTERM (timeout/stop) - still sending helper_done" >&2' TERM
-# (pauseshim-1115) the lane pause also gates a helper's DIRECT `godot` runs (scripts/server/helper_shims/godot)
+# (pauseshim-1115) the lane pause also gates a helper's DIRECT godot runs (scripts/server/helper_shims/godot) - no backticks here: this is an unquoted heredoc
 export PATH="$ROOT/scripts/server/helper_shims:\$PATH"
 t0=\$(date +%s)
 # ISOLATED: no hooks (the inbox-checkpoint hook would steal Zeke's messages into the helper), no MCP
