@@ -101,6 +101,10 @@ t0=\$(date +%s)
   --settings '{"disableAllHooks": true}' --dangerously-skip-permissions --output-format text \\
   < "$OUT/$NAME.prompt.md" > "$OUT/$NAME.report.md" 2> "$OUT/$NAME.log"
 rc=\$?
+# (treeguard-1114) 11-14 a helper left a git worktree INSIDE project/ (wt_i5b_pre_ab; Godot imported it, a unit went red):
+# after every helper, the harness tree guard looks at the main checkouts; any ✗ rides along in the wake-me line below.
+TG=/data/projects/vr_iris/harness/tools/tree_guard.sh
+export TREE_WARN=\$( [ -f \$TG ] && TREE_GUARD_OVERRIDE= timeout 30 bash \$TG check /data/projects/vr_iris/project /data/projects/vr_iris/harness 2>&1 | grep '✗' | head -3 | tr '\\n' ' ')
 cd "$ROOT" && "$PY" - "$NAME" "\$rc" "\$t0" <<'PYEOF'
 import os, sys, time
 sys.path.insert(1, ".")
@@ -111,11 +115,14 @@ act = os.environ.get("IRIS_ACT_ID")
 act_line = (f" Ledger action {act} (kind delegated) is OPEN = pending verification: after checking the work, "
             f"close it with act close id={act} (success needs evidence; failure wants a lesson)."
             if act else "")
+tw = os.environ.get("TREE_WARN", "").strip()
+tree_line = (" TREE GUARD after this helper (maybe its stray, maybe an older one): " + tw +
+             " - land/regress/ship/export will REFUSE until it is removed.") if tw else ""
 iris_llm.submit(
     f"[HELPER DONE - automated, not Zeke] Out-of-process helper '{name}' exited rc={rc} after "
     f"{(time.time()-t0)/60:.0f} min. Report: /home/iris/IRIS/{rep} (log: state/helpers/{name}.log). "
     "Read the report, review/verify the work as usual, tell Zeke on Discord if it matters, then reply here "
-    "with one line (e.g. 'seen') via llm_reply." + act_line,
+    "with one line (e.g. 'seen') via llm_reply." + act_line + tree_line,
     kind="helper_done", requester="helper:" + name, deadline_s=24 * 3600, priority=2)
 PYEOF
 exit \$rc
