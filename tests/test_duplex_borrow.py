@@ -174,11 +174,19 @@ def test_mask_runs_tolerate_one_gap():
 
 def test_own_words_window_timing():
     chunks = [("one two three four", 10.0, 12.0),      # words at 10.25 10.75 11.25 11.75
-              ("five six", 12.0, None)]                 # still playing, 2.7 w/s from 12.0
-    assert own_words_window(chunks, 11.6, 12.5, max_delay_s=0.0) == ["four", "five"]
-    assert own_words_window(chunks, 11.6, 12.5, max_delay_s=0.6) == ["three", "four", "five"]
+              ("five six seven", 12.0, None)]           # still playing: 2.0 w/s here -> 12.25 12.75 13.25
+    w = lambda a, b, **k: own_words_window(chunks, a, b, rate_wps=2.0, **k)   # noqa: E731
+    assert w(11.6, 12.5, max_delay_s=0.0, ahead_s=0.0) == ["four", "five"]
+    assert w(11.6, 12.5, max_delay_s=0.6, ahead_s=0.0) == ["three", "four", "five"]
+    assert w(11.6, 12.5, max_delay_s=0.0, ahead_s=0.5) == ["four", "five", "six"]
     assert own_words_window(chunks, 20.0, 21.0) == []
     assert own_words_window([("", 1.0, 2.0), ("x", None, None)], 0, 9) == []
+
+
+def test_own_words_window_defaults_lean_inclusive():
+    """In-flight chunk: the fast default rate + look-ahead cover a quick talker's words."""
+    chunks = [("a b c d e f g h", 0.0, None)]
+    assert own_words_window(chunks, 0.0, 1.5) == list("abcdefg")  # 3.5 w/s to t=2.0
 
 
 # ------------------------------------------------------------------ #3 in the classifier

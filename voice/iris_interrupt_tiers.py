@@ -65,6 +65,7 @@ import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from enum import IntEnum
+from functools import lru_cache
 
 
 class Tier(IntEnum):
@@ -163,12 +164,13 @@ def yield_words(text: str) -> "list[str]":
 
 # ------------------------------------------------------------- self-echo text gate (borrow #3)
 
+@lru_cache(maxsize=8192)
 def _tok_match(a: str, b: str) -> bool:
     """Same word, allowing ASR garble on longer words ("lighthouse"/"light house" stays a miss,
     "remember"/"remembered", "tracked"/"track" match)."""
     if a == b:
         return True
-    if min(len(a), len(b)) < 4:
+    if min(len(a), len(b)) < 4 or abs(len(a) - len(b)) > 3:
         return False
     return SequenceMatcher(None, a, b).ratio() >= 0.75
 
@@ -243,17 +245,19 @@ def subtract_own_words(text: str, own_words) -> "tuple[str, int]":
 
 
 def own_words_window(chunks, t_from: float, t_to: float, *, max_delay_s: float = 0.6,
-                     rate_wps: float = 2.7) -> "list[str]":
+                     rate_wps: float = 3.5, ahead_s: float = 0.5) -> "list[str]":
     """My words that could be echoing in heard audio captured between t_from and t_to.
 
     chunks: [(text, t_start, t_end | None)] - what the mouth played and when (t_end None = still
     playing). Word times are spread evenly over each chunk (or at rate_wps words/s from t_start
-    while the end is unknown). A word played at t can be heard from t to t + max_delay_s (headset
-    bleed, a VR player's open mic: Moshi's echo augmentation is 100-500 ms), so the window is
-    [t_from - max_delay_s, t_to]. Pure: the daemon (mouth chunk stamps) and the VR temple
+    while the end is unknown - a deliberately FAST rate, plus ahead_s of look-ahead, because a word
+    missing from the window counts as HIS, while an extra one costs nothing unless he says it). A
+    word played at t can be heard from t to t + max_delay_s (headset bleed, a VR player's open mic:
+    Moshi's echo augmentation is 100-500 ms), so the window is [t_from - max_delay_s, t_to + ahead_s].
+    Pure: the daemon (mouth chunk stamps) and the VR temple
     (per-speaker partials) both feed it."""
     out: list = []
-    lo, hi = float(t_from) - float(max_delay_s), float(t_to)
+    lo, hi = float(t_from) - float(max_delay_s), float(t_to) + float(ahead_s)
     for text, t0, t1 in chunks or ():
         words = norm(text or "").split()
         if not words or t0 is None:
@@ -353,6 +357,8 @@ class OverlapClassifier:
     yield_words_n: int = 0                 # real words in hand when the mouth was first stopped
     eff_text: str = ""                     # latest text with my echo subtracted
     echo_voiced_ms: float = 0.0            # voiced time that was my own echo (not counted as his)
+    _echo_key: "tuple | None" = field(default=None, repr=False)
+    _echo_val: tuple = field(default=("", 0), repr=False)
 
     def __post_init__(self):
         self.mouth_seen = bool(self.mouth_speaking)
@@ -448,7 +454,10 @@ class OverlapClassifier:
         raw = self.text
         txt, self.echo_dropped = raw, 0
         if c.self_echo and raw and self.own_words:
-            txt, self.echo_dropped = subtract_own_words(raw, self.own_words)
+            key = (raw, tuple(self.own_words))
+            if key != self._echo_key:          # called every 32 ms; text/window change far slower
+                self._echo_key, self._echo_val = key, subtract_own_words(raw, self.own_words)
+            txt, self.echo_dropped = self._echo_val
             if norm(raw) and not txt:
                 lone = len(norm(raw).split()) < 2
                 if final and (self.speaker == "owner" or lone):

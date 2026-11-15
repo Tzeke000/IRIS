@@ -71,8 +71,10 @@ class Ctx:
 
 
 @pytest.fixture
-def rig(monkeypatch):
+def rig(monkeypatch, tmp_path):
     urls = []
+    # never append test episodes to the LIVE duplex scoreboard (state/health/duplex_episodes.jsonl)
+    monkeypatch.setattr(core, "DUPLEX_EPISODE_LOG", tmp_path / "duplex_episodes.jsonl", raising=False)
     state = {"script": [], "heard": "", "self": None, "verdict": {"status": "skipped"}}
 
     class _Resp:

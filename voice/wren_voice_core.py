@@ -75,6 +75,7 @@ except ImportError:
 try:   # full-duplex tiers (10-31): only used when the HOST asks ({"tiers": true}); absent = binary watch
     import iris_duplex_watch as _duplex
     from iris_interrupt_tiers import TierConfig as _TierConfig
+    from iris_interrupt_tiers import own_words_window as _own_words_window
     _HAVE_DUPLEX = True
 except Exception:  # noqa: BLE001
     _HAVE_DUPLEX = False
@@ -714,6 +715,38 @@ def _eot_veto_early_finalize(text_src) -> bool:
     except Exception:
         pass
     return False
+
+
+DUPLEX_EPISODE_LOG = _IRIS_REPO / "state" / "health" / "duplex_episodes.jsonl"
+
+
+def _duplex_episode_log(clf, d, actions, heard, path: str = "room") -> None:
+    """One line per talk-over-me episode -> state/health/duplex_episodes.jsonl (the duplex scoreboard,
+    scripts/server/latency_report.py --duplex). Counts, timings and rule names only - never his words.
+    yield_ms = onset -> my mouth first stopped (None = never stopped); false_yield = stopped, then the
+    final said it was nothing for me (ack / my echo / noise) and the reply was put back."""
+    try:
+        import json as _json
+        onset = getattr(clf, "onset_ts", None)
+        q = getattr(actions, "first_pause_ts", None)
+        stopped = q is not None
+        rec = {
+            "ts": round(time.time(), 3), "path": path, "tier": d.tier.name, "reason": str(d.reason)[:80],
+            "onset_ts": round(onset, 3) if onset else None,
+            "yield_ms": round((q - onset) * 1000.0, 1) if (stopped and onset) else None,
+            "yield_rule": (re.split(r"[:(0-9]", str(clf.yield_rule))[0].strip()[:40] or None
+                           if clf.yield_rule else None),
+            "yield_words": int(getattr(clf, "yield_words_n", 0) or 0),
+            "words": len((heard or "").split()), "echo_dropped": int(getattr(clf, "echo_dropped", 0) or 0),
+            "voiced_ms": int(clf.voiced_ms), "fizzled": bool(clf.fizzled),
+            "false_yield": bool(stopped and d.tier in (_duplex.Tier.NONE, _duplex.Tier.ACK,
+                                                       _duplex.Tier.DEFER)),
+        }
+        DUPLEX_EPISODE_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(DUPLEX_EPISODE_LOG, "a", encoding="utf-8") as f:
+            f.write(_json.dumps(rec) + "\n")
+    except Exception:
+        pass
 
 
 def _stream_log(**rec) -> None:
@@ -1706,9 +1739,12 @@ def play_one(ctx, item) -> None:
     text, _emotion, _intensity = _item_fields(item)   # str (legacy) or dict (round-2 fix 2.1)
     ctx.now_playing = text
     stamp = item.get("stamp") if isinstance(item, dict) else None
+    _own = None
     try:
         _t_post = time.time()
+        _own = _own_play_start(ctx, text, _t_post)
         _reply = _post_speak(ctx, text, _emotion, _intensity)
+        _own_play_done(ctx, _own, _reply, _t_post, time.time())
         if stamp:
             _record_play_stamp(ctx, stamp, _t_post, time.time(), _reply)
         # Only count as fully heard if a barge didn't kill this chunk mid-play
@@ -1722,6 +1758,49 @@ def play_one(ctx, item) -> None:
         print(f"[wren-voice-core] play_one error: {e!r}", file=sys.stderr)
     finally:
         ctx.now_playing = None
+
+
+# ── My played words, timed (duplex borrow #3, 11-15): the self-echo text gate subtracts what the mouth
+# actually played from what the barge path hears. ctx.own_play = deque of [text, t_start, t_end|None]:
+# t_start = the POST (refined to the mouth's first-audio stamp when the reply lands), t_end = the
+# reply (None while playing, or when a barge cut it - the words are then timed at a speaking rate
+# from t_start, see iris_interrupt_tiers.own_words_window).
+OWN_PLAY_MAX = 16
+
+
+def _own_play_start(ctx, text, t_post: float):
+    try:
+        ring = getattr(ctx, "own_play", None)
+        if ring is None:
+            ring = collections.deque(maxlen=OWN_PLAY_MAX)
+            ctx.own_play = ring
+        rec = [str(text or ""), float(t_post), None]
+        ring.append(rec)
+        return rec
+    except Exception:
+        return None
+
+
+def _own_play_done(ctx, rec, reply, t_post: float, t_done: float) -> None:
+    if rec is None:
+        return
+    try:
+        fa = _first_audio_ts(reply, t_post, t_done)
+        if fa is not None and fa < t_done:
+            rec[1] = fa
+        if not getattr(ctx, "bargein_fired", False):
+            rec[2] = t_done             # played to the end: spread its words over the real span
+    except Exception:
+        pass
+
+
+def _own_words_for(ctx, t_from: float, t_to: "float | None" = None) -> list:
+    """My words that may echo in audio captured from t_from to t_to (now)."""
+    try:
+        chunks = [tuple(r) for r in list(getattr(ctx, "own_play", None) or [])]
+        return _own_words_window(chunks, t_from, time.time() if t_to is None else t_to)
+    except Exception:
+        return []
 
 
 # ── Latency stamps: first audio per stamped reply (V3 spec §4 / phase-1 step 1.4, 2026-11-01) ──
@@ -2887,6 +2966,12 @@ def _cmd_bargein_watch_tiered(ctx, args: dict, live=None):
         else:
             live.feed(c)
 
+    def _own_fn(c):
+        # self-echo text gate (11-15): my words played since the episode's audio began (the mouth
+        # stamps; own_words_window adds the 0-0.6 s echo delay). tier_self_echo=0 -> the classifier
+        # ignores them.
+        return _own_words_for(ctx, getattr(c, "audio_t0", time.time() - 1.5))
+
     def _text_now():
         if bstream is not None and not bstream.broken and bstream.text:
             return bstream.text
@@ -2915,7 +3000,7 @@ def _cmd_bargein_watch_tiered(ctx, args: dict, live=None):
                     min_rms=min_rms,
                     text_fn=_text_now if (live is not None or bstream is not None) else None,
                     on_capture=_on_capture if (live is not None or bstream is not None) else None,
-                    stats=stats)
+                    stats=stats, own_fn=_own_fn)
     except Exception as e:
         if bstream is not None:
             bstream.close()
@@ -2970,9 +3055,10 @@ def _cmd_bargein_watch_tiered(ctx, args: dict, live=None):
     verdict = _voice_id_verdict(audio) if heard and _svs is None else None
     spk = _duplex.speaker_class(verdict, _svs is not None, owners)
     clf.question = bool(args.get("question")) or _line_asked_question(ctx)
-    d = clf.update(_duplex.Observation(text=heard, final=True, speaker=spk))
+    d = clf.update(_duplex.Observation(text=heard, final=True, speaker=spk, own_words=_own_fn(clf)))
     was_paused = actions.state == "paused"
     actions.settle(d)
+    _duplex_episode_log(clf, d, actions, heard, path="room")
     _log(f"{d.tier.name}: {d.reason} | {' > '.join(h[1] for h in clf.history)} | {heard[:60]!r}")
     try:  # 11-02: WHY each provisional tier was held (barge only landing at final = diagnose here)
         _runs, _prev = [], None
@@ -2992,6 +3078,10 @@ def _cmd_bargein_watch_tiered(ctx, args: dict, live=None):
             pass
     if _svs is not None:
         return f"[bargein_watch] self_voice_dropped (iris {_svs:.2f})"
+    if heard and d.reason.startswith("self-echo"):
+        # 11-15 self-echo text gate: every word was one I had just played (headset bleed / a VR
+        # mic) - my own echo, not a turn (the voiceprint missed it or had no verdict)
+        return f"[bargein_watch] self_echo_dropped ({clf.echo_dropped} words)"
     if not heard:
         if clf.fizzled:
             return "[bargein_watch] no_barge"     # kept audio held no words: noise, not a cut-in
@@ -3578,11 +3668,12 @@ def reload_helpers() -> list:
 
     if _HAVE_DUPLEX:
         try:   # tiers first: the watch imports Decision/OverlapClassifier from it at load
-            global _TierConfig
+            global _TierConfig, _own_words_window
             import iris_interrupt_tiers as _tiers_mod
             importlib.reload(_tiers_mod)
             importlib.reload(_duplex)
             _TierConfig = _tiers_mod.TierConfig
+            _own_words_window = _tiers_mod.own_words_window
             reloaded += ["iris_interrupt_tiers", "iris_duplex_watch"]
         except Exception as e:
             print(f"[reload_helpers] duplex tiers reload failed: {e!r}", file=sys.stderr)

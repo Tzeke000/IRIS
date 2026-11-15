@@ -41,9 +41,15 @@ class MouthActions:
         self.state = "normal"
         self._duck_ts = 0.0
         self.calls: list = []        # (action, tier) for tests / the episode log
+        self.first_pause_ts = None   # wall time the mouth was first stopped (duplex scoreboard: yield latency)
+        self.resumed = 0             # pauses/ducks put back (a pause that resumed = a false yield)
 
     def _call(self, fn, name, *a):
         self.calls.append(name)
+        if name == "pause" and self.first_pause_ts is None:
+            self.first_pause_ts = time.time()
+        elif name == "resume":
+            self.resumed += 1
         if fn is None:
             return
         try:
@@ -92,12 +98,15 @@ def tiered_accumulate(frame_prob_iter, is_speaking, actions: MouthActions, *,
                       threshold: float = 0.5, preroll_chunks: int = 31,
                       end_silence_chunks: int = 19, max_chunks: int = 625,
                       min_rms: float = 0.0, residual_fn=None, text_fn=None,
-                      on_capture=None, on_episode=None, stats: "dict | None" = None):
+                      on_capture=None, on_episode=None, stats: "dict | None" = None,
+                      own_fn=None):
     """Watch while I speak; run ONE overlap episode through the classifier.
 
     frame_prob_iter yields (float32 chunk, speech prob). is_speaking() False with no episode -> None.
     residual_fn() -> predicted echo residual dBFS or None. text_fn() -> latest live partial or None.
     on_episode(clf) is called once when an episode starts (the caller creates its LiveWords there).
+    own_fn(clf) -> my recently played words for the self-echo text gate (or None); clf.onset_ts /
+    clf.audio_t0 (wall time of the onset / of the first captured pre-roll sample) are set first.
 
     Returns (audio | None, classifier | None). audio is None only when there was no episode.
 
@@ -124,6 +133,14 @@ def tiered_accumulate(frame_prob_iter, is_speaking, actions: MouthActions, *,
             except Exception:
                 pass
 
+    def _own(c):
+        if own_fn is None:
+            return None
+        try:
+            return own_fn(c)
+        except Exception:
+            return None
+
     for f, prob in frame_prob_iter:
         if clf is None:
             if not is_speaking():
@@ -136,6 +153,8 @@ def tiered_accumulate(frame_prob_iter, is_speaking, actions: MouthActions, *,
             run = run + 1 if v else 0
             if run >= onset_chunks:
                 clf = OverlapClassifier(cfg=cfg, mouth_speaking=True, critical=critical)
+                clf.onset_ts = time.time()
+                clf.audio_t0 = clf.onset_ts - len(preroll) * CHUNK_MS / 1000.0
                 collected = list(preroll)
                 voiced_lvls = [_dbfs(c) for c in list(preroll)[-run:]]
                 voiced_ms = run * CHUNK_MS
@@ -148,7 +167,8 @@ def tiered_accumulate(frame_prob_iter, is_speaking, actions: MouthActions, *,
                 for c in collected:
                     _tap(c)
                 d = clf.update(Observation(voiced_ms=voiced_ms, level_dbfs=float(np.mean(voiced_lvls)),
-                                           residual_dbfs=residual_fn() if residual_fn else None))
+                                           residual_dbfs=residual_fn() if residual_fn else None,
+                                           own_words=_own(clf)))
                 actions.apply(d)
                 if stats is not None:
                     stats["episodes"] = stats.get("episodes", 0) + 1
@@ -167,7 +187,7 @@ def tiered_accumulate(frame_prob_iter, is_speaking, actions: MouthActions, *,
         d = clf.update(Observation(voiced_ms=voiced_ms,
                                    level_dbfs=float(np.mean(voiced_lvls[-30:])) if voiced_lvls else None,
                                    residual_dbfs=residual_fn() if residual_fn else None,
-                                   text=txt or None))
+                                   text=txt or None, own_words=_own(clf)))
         if clf.mouth_speaking or d.resume or actions.state != "normal":
             actions.apply(d)          # my line ended mid-episode: keep listening, never cut air
         if clf.done:
