@@ -68,12 +68,21 @@ def test_parse_tier_journal():
     assert eps[0]["ts"] > 1.7e9
 
 
-def test_cli_duplex(tmp_path, capsys):
+def _run(argv):
+    # importing iris_runtime (another suite) reroutes print() to stderr process-wide, and some suites swap
+    # sys.stdout under capsys: capture BOTH streams directly
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        assert lr.main(argv) == 0
+    return buf.getvalue()
+
+
+def test_cli_duplex(tmp_path):
     p = tmp_path / "d.jsonl"
     p.write_text(json.dumps(ep("BARGE", 500, "words")) + "\n", encoding="utf-8")
-    assert lr.main(["--duplex", str(p), "--db", str(tmp_path / "none.sqlite")]) == 0
-    out = capsys.readouterr().out
+    out = _run(["--duplex", str(p), "--db", str(tmp_path / "none.sqlite")])
     assert "1 talk-over-me episodes" in out and "no event-store data" in out
-    assert lr.main(["--duplex", str(p), "--json", "--db", str(tmp_path / "none.sqlite")]) == 0
-    j = json.loads(capsys.readouterr().out)
+    j = json.loads(_run(["--duplex", str(p), "--json", "--db", str(tmp_path / "none.sqlite")]))
     assert j["yield_latency"]["p50"] == 0.5
