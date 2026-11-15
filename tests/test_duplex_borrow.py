@@ -294,3 +294,19 @@ def test_echo_cap_lets_a_masked_barge_through():
     d = c.update(O(voiced_ms=1500, own_words=own))
     d = c.update(O(voiced_ms=3000, own_words=own))
     assert d.tier >= Tier.PAUSE
+
+
+def test_answer_repeating_my_options_is_kept_without_voiceprint():
+    own = "do you want the red one or the blue one".split()
+    c = clf(question=True)
+    assert c.update(O(voiced_ms=500, text="the blue one", own_words=own)).tier == Tier.NONE   # provisional: no cut
+    d = c.update(O(voiced_ms=700, text="the blue one", final=True, own_words=own))
+    assert d.enqueue and d.tier in (Tier.BARGE, Tier.DEFER)
+
+
+def test_same_words_without_a_question_are_echo():
+    own = "do you want the red one or the blue one".split()
+    c = clf()
+    c.update(O(voiced_ms=500, text="the blue one", own_words=own))
+    d = c.update(O(voiced_ms=700, text="the blue one", final=True, own_words=own))
+    assert d.tier == Tier.NONE and "self-echo" in d.reason

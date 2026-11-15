@@ -470,8 +470,10 @@ class OverlapClassifier:
                 and len(yield_words(txt)) <= 1 and not stop_phrase(txt) and not addressed(txt)
             if norm(raw) and (not txt or residue):
                 lone = len(norm(raw).split()) < 2
-                if final and (self.speaker == "owner" or lone):
-                    txt, self.echo_dropped = raw, 0     # keep: his voice / a one-word answer
+                if final and (self.speaker == "owner" or lone or self.question):
+                    # keep: his voice / a one-word answer / an answer to my question that repeats my
+                    # option ("the red one or the blue one?" "the blue one")
+                    txt, self.echo_dropped = raw, 0
                 elif final and residue:
                     # keep the stray word (Zeke 11-02: never drop his words) but never cut me for it
                     self.echo_voiced_ms = self.voiced_ms
