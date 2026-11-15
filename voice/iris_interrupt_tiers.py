@@ -232,6 +232,9 @@ def own_echo_mask(heard: "list[str]", own: "list[str]", *, min_run: int = 2) -> 
     return mask
 
 
+ECHO_RESIDUE_MIN_DROPPED = 3     # >= this many of my words dropped + <= 1 stray real word left = still echo
+
+
 def subtract_own_words(text: str, own_words) -> "tuple[str, int]":
     """(text with my echoed words removed, how many tokens were removed). own_words: my played words
     in play order (strings or one text); see own_words_window."""
@@ -285,6 +288,9 @@ class TierConfig:
     duck_db: float = -12.0       # how much DUCK lowers my mouth
     pause_words: int = 2         # 11-15: this many real (non-backchannel, non-own) words -> PAUSE now; 0 = off
     self_echo: int = 1           # 11-15: subtract my own played words from heard text (0 = off)
+    self_echo_max_ms: int = 0    # cap on voiced time the gate may write off as my echo (0 = no cap): past
+                                 # it the duration ladder counts again, so his voice MASKED by a loud echo
+                                 # of mine (speakers, no AEC) still stops me eventually
 
     @classmethod
     def from_control(cls, ctl: "dict | None") -> "TierConfig":
@@ -458,18 +464,33 @@ class OverlapClassifier:
             if key != self._echo_key:          # called every 32 ms; text/window change far slower
                 self._echo_key, self._echo_val = key, subtract_own_words(raw, self.own_words)
             txt, self.echo_dropped = self._echo_val
-            if norm(raw) and not txt:
+            # a long echo of me leaves the odd garbled word unmatched ("virus" for "Iris"): mostly-mine
+            # text with at most ONE stray real word is still my echo (a stop phrase or my name never is)
+            residue = bool(txt) and self.echo_dropped >= ECHO_RESIDUE_MIN_DROPPED \
+                and len(yield_words(txt)) <= 1 and not stop_phrase(txt) and not addressed(txt)
+            if norm(raw) and (not txt or residue):
                 lone = len(norm(raw).split()) < 2
                 if final and (self.speaker == "owner" or lone):
                     txt, self.echo_dropped = raw, 0     # keep: his voice / a one-word answer
-                else:
+                elif final and residue:
+                    # keep the stray word (Zeke 11-02: never drop his words) but never cut me for it
+                    self.echo_voiced_ms = self.voiced_ms
+                    return self._decide(Tier.DEFER, "echo residue (1 stray word over my own echo)",
+                                        final=True, resume=was_holding)
+                elif final or c.self_echo_max_ms <= 0 or self.voiced_ms <= c.self_echo_max_ms:
                     self.echo_voiced_ms = self.voiced_ms   # this much of the "speech" was me
                     if final:
                         return self._decide(Tier.NONE, "self-echo (my own words)", final=True,
                                             resume=was_holding)
                     return self._decide(Tier.NONE, "self-echo so far")
+                else:
+                    # past the cap: stop trusting "it's all me" - his voice may be masked by my loud echo
+                    # (the ASR decodes only the dominant voice), so the duration ladder below runs again
+                    self.echo_voiced_ms = float(c.self_echo_max_ms)
+                    txt = ""
         self.eff_text = txt
-        vms = max(0.0, self.voiced_ms - self.echo_voiced_ms)   # his speech, my echo's share removed
+        absorbed = self.echo_voiced_ms if c.self_echo_max_ms <= 0 else min(self.echo_voiced_ms, c.self_echo_max_ms)
+        vms = max(0.0, self.voiced_ms - absorbed)   # his speech, my echo's share removed
 
         stop = stop_phrase(txt) if txt else None
         owner_ok = self.speaker in ("owner", None)   # None = no verdict yet / voice-id off

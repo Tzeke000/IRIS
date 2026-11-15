@@ -250,3 +250,47 @@ def test_echo_stop_word_does_not_stop_me():
     own = "and now wait for it the reveal".split()
     d = c.update(O(voiced_ms=500, text="wait for it", own_words=own))
     assert d.tier == Tier.NONE
+
+
+def test_long_echo_with_one_garbled_word_is_still_echo():
+    """10-31 echo rooms: whisper heard 'virus' for my 'Iris' - one stray word must not cut me."""
+    own = "iris let me show you around my app and this is the name of the brain".split()
+    c = clf()
+    d = c.update(O(voiced_ms=1200, text="virus let me show you around my app", own_words=own))
+    assert d.tier == Tier.NONE and "self-echo" in d.reason
+    d = c.update(O(voiced_ms=2500, text="virus let me show you around my app and this is the name",
+                   final=True, own_words=own))
+    assert d.tier == Tier.DEFER and not d.interrupt_turn and d.enqueue      # kept, never a cut
+    assert "echo residue" in d.reason
+
+
+def test_stray_stop_word_over_my_echo_still_stops_me():
+    own = "let me show you around my app and this is the name".split()
+    d = clf().update(O(voiced_ms=900, text="let me show you around stop", own_words=own))
+    assert d.tier == Tier.BARGE and "explicit stop" in d.reason
+
+
+def test_two_real_words_over_my_echo_still_pause():
+    own = "let me show you around my app and this is the name".split()
+    d = clf().update(O(voiced_ms=900, text="let me show you around wrong file", own_words=own))
+    assert d.tier == Tier.PAUSE
+
+
+def test_echo_absorbs_voiced_time_without_cap():
+    own = MINE.split()
+    c = clf()
+    c.update(O(voiced_ms=3000, text="the lighthouse on the north cliff was built", own_words=own))
+    assert c.update(O(voiced_ms=4500, text="the lighthouse on the north cliff was built",
+                      own_words=own)).tier == Tier.NONE
+
+
+def test_echo_cap_lets_a_masked_barge_through():
+    """Speakers, no AEC: his voice is masked by my loud echo (ASR hears only me). With a cap, the duration
+    ladder counts again past it, so he still stops me."""
+    own = MINE.split()
+    c = clf(cfg=TierConfig(pause_ms=1100, self_echo_max_ms=1500))
+    assert c.update(O(voiced_ms=1400, text="the lighthouse on the north cliff", own_words=own)).tier == Tier.NONE
+    # the text is still all mine (his words masked) but 1500 ms cap: vms = 3000 - 1500 -> barge by duration
+    d = c.update(O(voiced_ms=1500, own_words=own))
+    d = c.update(O(voiced_ms=3000, own_words=own))
+    assert d.tier >= Tier.PAUSE
