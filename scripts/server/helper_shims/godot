@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# helper_shims/godot — the LANE PAUSE bites DIRECT godot runs from helpers too (11-15: w6r3_1115 and d7c_small_1115 both ran
+# godot by hand during a pause — renders on the V100, city-building units — beside the 6C/6B gates; vr.sh is gated, `godot` was not).
+# helper.sh puts this dir FIRST on a helper's PATH. While /data/vrlanes/PAUSE is in force it refuses (rc 74) unless the run is
+# already admitted (inside a lane / under an admitted vr.sh) or the deploy gate overrides; VR_PAUSE_WAIT=S waits instead.
+# Light calls (--version, --help) always pass. Then it execs the real godot.
+REAL=${GODOT_REAL:-/data/tools/godot/4.7.2/Godot_v4.7.2-stable_linux.x86_64}
+case " $* " in *" --version "*|*" --help "*) exec "$REAL" "$@";; esac
+LPS=/data/projects/vr_iris/harness/tools/lanepause.sh
+if [ -f "$LPS" ]; then . "$LPS"; lp_check "godot $*" || exit 74; fi
+exec "$REAL" "$@"
