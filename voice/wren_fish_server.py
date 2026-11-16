@@ -235,7 +235,7 @@ except Exception:
 # (~60 ms) and WAITS at the playback cursor; GET /unhold continues from the exact next sample; a hold
 # expires after ttl unless refreshed. The pacer keeps the mouth <= FISH_PACE_AHEAD_MS ahead of real time
 # so a hold/duck/fade at the mouth is HEARD within that (0 = off: the old run-ahead into the socket buffers).
-PACE_AHEAD_MS = max(0.0, min(float(os.environ.get("FISH_PACE_AHEAD_MS", "250") or 0), 5000.0))
+PACE_AHEAD_MS = max(0.0, min(float(os.environ.get("FISH_PACE_AHEAD_MS", "150") or 0), 5000.0))
 try:
     from iris_duplex_watch import MouthHold as _MouthHold, WritePacer as _WritePacer  # type: ignore
     from iris_duplex_watch import LineCursor as _LineCursor  # type: ignore
