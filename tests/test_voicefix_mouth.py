@@ -164,8 +164,10 @@ def test_line_cursor_maps_played_samples_to_words():
     c.wrote(SR // 2)                                            # half of chunk 0 written
     h = c.heard()
     assert h["heard"] == "One two" and h["unheard"] == "three four. Five six."
-    c.wrote(SR)                                                 # 1.5 s written, 0.3 s still in the sink
-    h = c.heard(lead_s=0.3)
+    c.wrote(SR)                                                 # 1.5 s written
+    h = c.heard(lead_s=0.3)                                     # 0.3 s still in the sink: 1.2 s played
+    assert h["heard"] == "One two three four." and h["unheard"] == "Five six."
+    h = c.heard(lead_s=0.05)                                    # 1.45 s played: 0.45 of the 0.5 s chunk
     assert h["heard"] == "One two three four. Five" and h["unheard"] == "six."
     c.reset("next")
     assert c.heard()["heard"] == "" and c.written == 0
