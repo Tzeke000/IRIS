@@ -192,6 +192,9 @@ def lexical_verdict(text: str) -> Verdict:
     elif last == "so":
         if prev in {"and", "but", "or"} or len(words) > 2:
             return Verdict("unfinished", P_UNFINISHED_MED, "so-tail")
+        if prev in {"um", "uh", "okay", "ok", "well", "alright", "right", "yeah", "now", "oh"}:
+            # 11-15 voicefix: "Um, so" / "Okay so" - a discourse opener, the thought is still coming
+            return Verdict("unfinished", P_UNFINISHED_MED, f"opener-so:{prev}")
     elif last == "then":
         if prev in {"and", "but", "or", "so"}:
             return Verdict("unfinished", P_UNFINISHED_STRONG, f"{prev}-then")
@@ -231,6 +234,18 @@ def lexical_verdict(text: str) -> Verdict:
         # "is it?" alone can be a real question ("Is it?") - but in Zeke's drawn-out case the ASR
         # often writes the '?' anyway. Medium: give him the extra beat, not the full extension.
         return Verdict("unfinished", P_UNFINISHED_MED, f"open-frame-q:{clause_s}")
+
+    # 4b. 11-15 voicefix: a copula left open after its subject NP - "the problem is", "my point was",
+    # "what I want is", "what he said was" (a pseudo-cleft). Not "I know where the store is" (an embedded
+    # wh-clause: a wh-word before a determiner) and not "that's what it is" (pronoun before the copula).
+    if last in {"is", "was"} and not closed and not tail.endswith(".") and len(words) >= 3:
+        w3 = words[-3]
+        clause_has_wh = any(w in WH for w in clause)
+        if w3 in DETERMINERS and not clause_has_wh and prev not in OBJECT_PRONOUNS and prev not in SUBJECTS:
+            return Verdict("unfinished", P_UNFINISHED_MED, f"open-copula:{w3}-{prev}")
+        if len(words) >= 4 and words[-4] in WH and w3 in SUBJECTS and prev not in AUX \
+                and prev not in OBJECT_PRONOUNS:
+            return Verdict("unfinished", P_UNFINISHED_MED, f"pseudo-cleft:{words[-4]}-{w3}-{prev}")
 
     # 5. auxiliary tail right after a wh-word / subject: "what is", "where are", "I was", "you can"
     if last in AUX and not tail.endswith(("?", "!", ".")):
