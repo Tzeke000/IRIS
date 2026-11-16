@@ -200,3 +200,41 @@ def test_hold_cue_helper():
     assert T.hold_cue("Yeah, but that was") == "but"
     assert T.hold_cue("Yeah yeah") is None
     assert T.hold_cue("that isn't it") == "isn't"
+
+
+def test_held_ack_is_released_as_soon_as_he_goes_quiet():
+    # "oh, nice" 700 ms: held at 500 ms of voice, the partial reads "Oh, nice" by 0.6 s; ~256 ms after he
+    # stops I carry on - not after end-silence (608 ms) + the final
+    d, clf, acts, m, k = run(22, {19: "Oh, nice"}, final="Oh, nice.")
+    assert d.tier == Tier.ACK and getattr(clf, "early_releases", 0) == 1
+    i_unhold = m.log.index(("unhold",))
+    assert ("hold",) in m.log[:i_unhold] and ("cut",) not in m.log
+
+
+def test_yeah_then_but_holds_again_after_an_early_release():
+    # "Yeah." (512 ms) - quiet 350 ms - "but that was yesterday": held, released on the quiet, held again
+    # on "but", and the final is his turn
+    m = Mouth()
+    acts = m.actions()
+    cfg = TierConfig.from_control(LIVE)
+    spec = [(LOUD, 0.95)] * 16 + [(QUIET, 0.0)] * 11 + [(LOUD, 0.95)] * 30 + [(QUIET, 0.0)] * 25
+    k = {"i": -1}
+    parts = {18: "Yeah", 30: "Yeah, but", 45: "Yeah, but that was yesterday"}   # "Yeah" lands after the hold
+
+    def it():
+        for j, fp in enumerate(spec):
+            k["i"] = j
+            yield fp
+
+    def text_fn():
+        cur = None
+        for at in sorted(parts):
+            if k["i"] >= at:
+                cur = parts[at]
+        return cur
+    audio, clf = W.tiered_accumulate(it(), lambda: True, acts, cfg=cfg, threshold=0.5, preroll_chunks=31,
+                                     end_silence_chunks=19, max_chunks=10_000, text_fn=text_fn)
+    d = clf.update(Observation(text="Yeah, but that was yesterday.", final=True, speaker="owner"))
+    acts.settle(d)
+    assert d.tier == Tier.BARGE
+    assert m.log.count(("hold",)) == 2 and m.log.count(("unhold",)) == 1 and m.log[-1] == ("cut",)

@@ -98,7 +98,7 @@ def simulate(frames, words, final_text, ctl: dict, *, step_ms: float = STEP_MS, 
              speaker: str = "owner") -> dict:
     """One episode through the real watch. words: [(text, t_first_s)] in clip time."""
     cfg = T.TierConfig.from_control(ctl)
-    k = {"i": -1, "onset": None, "stop": None}
+    k = {"i": -1, "onset": None, "stop": None, "hold": None}
 
     def it():
         for j, fp in enumerate(frames):
@@ -118,7 +118,13 @@ def simulate(frames, words, final_text, ctl: dict, *, step_ms: float = STEP_MS, 
         if k["stop"] is None:
             k["stop"] = k["i"]
 
-    acts = W.MouthActions(pause=pause)
+    def hold():
+        if k["hold"] is None:
+            k["hold"] = k["i"]
+        return True
+
+    # 11-15 voicefix: the hold only exists when the config enables it (an OLD/duplex run has no hold)
+    acts = W.MouthActions(pause=pause, hold=hold if W.hold_enabled(cfg) else None, unhold=lambda: None)
     audio, clf = W.tiered_accumulate(it(), lambda: True, acts, cfg=cfg, threshold=0.5,
                                      preroll_chunks=PREROLL_CHUNKS, end_silence_chunks=END_SILENCE_CHUNKS,
                                      max_chunks=10_000, text_fn=text_fn,
@@ -129,11 +135,14 @@ def simulate(frames, words, final_text, ctl: dict, *, step_ms: float = STEP_MS, 
     acts.settle(d)
     onset = k["onset"] if k["onset"] is not None else k["i"]
     quiet = None if k["stop"] is None else max(0.0, (k["stop"] - onset + 1) * CHUNK_S * 1000.0)
+    held = None if k["hold"] is None else max(0.0, (k["hold"] - onset + 1) * CHUNK_S * 1000.0)
     t_on = (onset + 1) * CHUNK_S
     yw = [t for w, t in words if T.yield_words(w)]
     w2 = (yw[1] - t_on) * 1000.0 if len(yw) >= 2 else None    # 2nd real word emitted, from the onset
-    return {"episode": True, "tier": d.tier.name, "reason": d.reason, "quiet_ms": quiet, "word2_ms": w2,
-            "rule": clf.yield_rule, "false_yield": quiet is not None and d.tier.name in ("ACK", "NONE", "DEFER")}
+    first = min([x for x in (quiet, held) if x is not None], default=None)
+    return {"episode": True, "tier": d.tier.name, "reason": d.reason, "quiet_ms": first, "cut_ms": quiet,
+            "hold_ms": held, "hold_rule": clf.hold_rule, "word2_ms": w2,
+            "rule": clf.yield_rule, "false_yield": first is not None and d.tier.name in ("ACK", "NONE", "DEFER")}
 
 
 def pct(xs, q):
@@ -161,8 +170,9 @@ def main() -> int:
     model = load_silero_vad()                       # CPU, tiny (the daemon's VAD)
     jr = load_journal(a.journal)
     rep = json.load(open(os.path.join(a.bench, a.replay)))
-    old_ctl = dict(LIVE_CTL, tier_pause_words=0, tier_self_echo=0)
-    new_ctl = dict(LIVE_CTL)
+    old_ctl = dict(LIVE_CTL, tier_pause_words=0, tier_self_echo=0, tier_hold_ms=0, tier_hold_cues=0)
+    new_ctl = dict(LIVE_CTL, tier_hold_ms=0, tier_hold_cues=0)          # duplex-1115 (words + echo gate)
+    hold_ctl = dict(LIVE_CTL)                                           # voicefix-1115 defaults (+ hold)
     rows = []
     for name in sorted(k for k in rep if "barge" in k):
         x, sr = sf.read(os.path.join(a.bench, "clips", name), dtype="float32")
@@ -175,9 +185,10 @@ def main() -> int:
         j = match_journal(name, jr)
         r_old = simulate(frames, words, final, old_ctl, step_ms=a.step_ms)
         r_new = simulate(frames, words, final, new_ctl, step_ms=a.step_ms)
+        r_hold = simulate(frames, words, final, hold_ctl, step_ms=a.step_ms)
         rows.append({"clip": name, "final_words": len(final.split()),
                      "logged_tier": j["tier"] if j else None, "logged_quiet_ms": j["quiet_ms"] if j else None,
-                     "old": r_old, "new": r_new})
+                     "old": r_old, "new": r_new, "hold": r_hold})
     # ---- table
     print(f"{'clip':34} {'wds':>3} {'logged':>14} {'sim OLD':>16} {'sim NEW':>22}")
     for r in rows:
@@ -198,6 +209,15 @@ def main() -> int:
           f"{fmt(pct([o - n for o, n in changed], .5))} median (max {fmt(max([o - n for o, n in changed], default=None))})")
     print(f"his real turns (n={len(turns)}): time-to-quiet p50/p90  logged {fmt(pct(lo, .5))}/{fmt(pct(lo, .9))}"
           f"  sim OLD {fmt(pct(so, .5))}/{fmt(pct(so, .9))}  sim NEW {fmt(pct(sn, .5))}/{fmt(pct(sn, .9))}")
+    sh = [r["hold"]["quiet_ms"] for r in turns]
+    fy_hold = sum(1 for r in rows if r["hold"].get("false_yield"))
+    print(f"voicefix HOLD (n={len(turns)}): first quiet (hold or cut) p50/p90 {fmt(pct(sh, .5))}/{fmt(pct(sh, .9))}; "
+          f"rules: " + ", ".join(sorted({(r['hold'].get('hold_rule') or 'no hold').split(' ')[0] for r in turns}))
+          + f"; false yields {fy_hold}")
+    for r in rows:
+        h = r["hold"]
+        print(f"   {r['clip'][4:30]:28} hold {fmt(h.get('hold_ms')):>7} ({(h.get('hold_rule') or '-')[:22]:22}) "
+              f"cut {fmt(h.get('cut_ms')):>7} final {h.get('tier', '-')}")
     w2 = [r["new"].get("word2_ms") for r in turns]
     print(f"his 2nd real word is EMITTED by the live ASR {fmt(pct(w2, .5))} after the onset (p50; p90 "
           f"{fmt(pct(w2, .9))}) - the floor for any word-based yield on this ASR")

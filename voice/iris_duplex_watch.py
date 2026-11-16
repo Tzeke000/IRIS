@@ -19,11 +19,14 @@ import numpy as np
 
 try:
     from iris_interrupt_tiers import Decision, Observation, OverlapClassifier, Tier, TierConfig
+    from iris_interrupt_tiers import is_backchannel, stop_phrase
 except Exception:  # noqa: BLE001
     from .iris_interrupt_tiers import Decision, Observation, OverlapClassifier, Tier, TierConfig  # type: ignore
+    from .iris_interrupt_tiers import is_backchannel, stop_phrase  # type: ignore
 
 CHUNK_MS = 32.0                 # one Silero chunk (512 samples @ 16 kHz)
 DUCK_REFRESH_S = 1.0            # the mouth's duck has a TTL; refresh while still ducked
+ACK_RELEASE_CHUNKS = 8          # 11-15: ~256 ms of quiet after an ack-so-far releases a hold early
 
 
 def _dbfs(x: np.ndarray) -> float:
@@ -256,6 +259,15 @@ def tiered_accumulate(frame_prob_iter, is_speaking, actions: MouthActions, *,
                                    text=txt or None, own_words=_own(clf)))
         if clf.mouth_speaking or d.resume or actions.state != "normal":
             actions.apply(d)          # my line ended mid-episode: keep listening, never cut air
+        if (actions.state == "held" and silence >= ACK_RELEASE_CHUNKS and not clf.done
+                and clf.eff_text and is_backchannel(clf.eff_text) and not stop_phrase(clf.eff_text)):
+            # 11-15 voicefix: the hold caught a "yeah"/"okay" - he has gone quiet and the words so far are an
+            # ack: carry on now instead of waiting out end-silence + the final transcript (~0.7 s more). If he
+            # goes on ("yeah... but"), the hold rules fire again; the final still decides the turn.
+            clf.held = False
+            clf.early_releases = getattr(clf, "early_releases", 0) + 1
+            clf.history.append((clf.tier.name, clf.tier.name, "ack so far + quiet: unhold"))
+            actions.apply(Decision(tier=Tier.NONE, reason="ack so far, he went quiet", resume=True))
         if clf.done:
             # decided before end-of-speech (explicit stop / addressed / taking the floor): keep
             # capturing his words to the end, the decision itself stands
