@@ -194,7 +194,7 @@ script. The voice description is canonical in `CLAUDE.md` "How you sound".
   PersonaPlex/Full-Duplex-Bench row (`--journal FILE` reads an ears journal dump for older history).
   Offline replays: `scripts/duplex/duplex_replay.py`, `scripts/duplex/echo_text_replay.py`.
 - **Early resumable HOLD (11-15 voicefix, Zeke + Vale plan; default ON, hot):** the pause decision is split from
-  the turn decision. While I talk, his voice (`tier_hold_ms`, default 500 ms voiced, my echo's share removed,
+  the turn decision. While I talk, his voice (`tier_hold_ms`, default 600 ms voiced, my echo's share removed,
   partial not an ack so far) or a correction cue word in the partial (`tier_hold_cues`: no / but / actually /
   wrong / wait / not ...) HOLDs the mouth at the playback cursor (Fish `GET /hold?ttl=4`, refreshed every ~1 s
   while he talks, expires on its own). The final decides: ack / echo / cough / defer -> `GET /unhold` (continue

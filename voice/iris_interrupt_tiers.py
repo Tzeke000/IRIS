@@ -297,7 +297,7 @@ class TierConfig:
     duck_db: float = -12.0       # how much DUCK lowers my mouth
     pause_words: int = 2         # 11-15: this many real (non-backchannel, non-own) words -> PAUSE now; 0 = off
     self_echo: int = 1           # 11-15: subtract my own played words from heard text (0 = off)
-    hold_ms: int = 500           # 11-15 voicefix: this much of HIS voiced speech (not my echo, partial not an
+    hold_ms: int = 600           # 11-15 voicefix: this much of HIS voiced speech (not my echo, partial not an
                                  # ack so far) -> HOLD the mouth (resumable pause, playback cursor kept); 0 = off
     hold_cues: int = 1           # 11-15 voicefix: a correction cue word in the partial -> HOLD at once (0 = off)
     self_echo_max_ms: int = 0    # cap on voiced time the gate may write off as my echo (0 = no cap): past

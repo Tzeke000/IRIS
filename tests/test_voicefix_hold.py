@@ -120,7 +120,7 @@ def test_correction_without_a_stop_word_holds_on_voice_alone():
     # "that's not right though" with a SLOW stream: no partial for 1.2 s - the voice rule holds at 500 ms
     d, clf, acts, m, k = run(40, {38: "That's not right though"})
     assert clf.held and clf.hold_rule.startswith("voice")
-    assert ms(k["hold"]) <= 520
+    assert ms(k["hold"]) <= 620               # tier_hold_ms 600
     assert d.tier == Tier.BARGE and ("cut",) in m.log
 
 
@@ -212,14 +212,14 @@ def test_held_ack_is_released_as_soon_as_he_goes_quiet():
 
 
 def test_yeah_then_but_holds_again_after_an_early_release():
-    # "Yeah." (512 ms) - quiet 350 ms - "but that was yesterday": held, released on the quiet, held again
+    # a drawn-out "Yeah." (670 ms) - quiet 350 ms - "but that was yesterday": held, released on the quiet, held again
     # on "but", and the final is his turn
     m = Mouth()
     acts = m.actions()
     cfg = TierConfig.from_control(LIVE)
-    spec = [(LOUD, 0.95)] * 16 + [(QUIET, 0.0)] * 11 + [(LOUD, 0.95)] * 30 + [(QUIET, 0.0)] * 25
+    spec = [(LOUD, 0.95)] * 21 + [(QUIET, 0.0)] * 11 + [(LOUD, 0.95)] * 30 + [(QUIET, 0.0)] * 25
     k = {"i": -1}
-    parts = {18: "Yeah", 30: "Yeah, but", 45: "Yeah, but that was yesterday"}   # "Yeah" lands after the hold
+    parts = {21: "Yeah", 36: "Yeah, but", 50: "Yeah, but that was yesterday"}   # "Yeah" lands after the hold
 
     def it():
         for j, fp in enumerate(spec):
