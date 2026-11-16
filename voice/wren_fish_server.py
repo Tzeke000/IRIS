@@ -238,11 +238,14 @@ except Exception:
 PACE_AHEAD_MS = max(0.0, min(float(os.environ.get("FISH_PACE_AHEAD_MS", "250") or 0), 5000.0))
 try:
     from iris_duplex_watch import MouthHold as _MouthHold, WritePacer as _WritePacer  # type: ignore
+    from iris_duplex_watch import LineCursor as _LineCursor  # type: ignore
     _HOLD = _MouthHold(SAMPLE_RATE)
     _PACER = _WritePacer(SAMPLE_RATE, PACE_AHEAD_MS / 1000.0)
+    _CURSOR = _LineCursor(SAMPLE_RATE)       # GET /cursor: which words of the line were actually played
 except Exception:
     _HOLD = None
     _PACER = None
+    _CURSOR = None
 
 _SPEAK_LOCK = threading.Lock()
 _READY = False
@@ -1530,6 +1533,8 @@ def _write_stream(stream, arr, stop_aware: bool = True) -> bool:
                     return False
                 if _PACER is not None:
                     _PACER.after(blk.shape[0])
+                if _CURSOR is not None and stop_aware:
+                    _CURSOR.wrote(blk.shape[0])
                 _FADE["last_write"] = time.time()
             if faded_out:
                 _STOP.set()                 # trailed off: now stop the line (the ramp itself plays out, no abort)
@@ -1753,6 +1758,8 @@ def _produce_progressive(units, style_tag, seed, wav_q, log: list, t0: float, ma
                 _p.append({"t": round(now_ - t0, 3), "audio_s": round(a.size / SAMPLE_RATE, 3),
                            "slack_s": None if audio_end is None else round(audio_end - now_, 3)})
                 audio_end = max(audio_end or now_, now_) + a.size / SAMPLE_RATE
+                if _CURSOR is not None:
+                    _CURSOR.add(k, chunk["text"], a.size)
                 wav_q.put(a)
 
             def _flush_at():
@@ -1868,6 +1875,8 @@ def speak_progressive(text: str, style: dict | None = None, seed=None, speed: fl
     _auto_tag_sentences(units, style_tag)
     _STOP.clear()
     _FADE.update(left=0, total=0)   # a new line never inherits a stale fade
+    if _CURSOR is not None:
+        _CURSOR.reset(text)
     t0 = time.perf_counter()
     dev_idx = _resolve_output_device()
     stream = _get_output_stream(dev_idx)
@@ -2030,6 +2039,13 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, json.dumps(r), "application/json")
                 except ValueError:
                     self._send(400, "bad db/ttl")
+        elif self.path == "/cursor":
+            if _CURSOR is None:
+                self._send(501, "cursor unavailable")
+            else:
+                r = _CURSOR.heard(_PACER.lead() if _PACER is not None else 0.0)
+                r["held"] = bool(_HOLD is not None and _HOLD.held)
+                self._send(200, json.dumps(r), "application/json")
         elif self.path.startswith("/hold") or self.path == "/unhold":
             if _HOLD is None:
                 self._send(501, "hold unavailable")

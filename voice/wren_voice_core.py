@@ -506,8 +506,11 @@ class _StreamFeed:
         self.text = ""
         self.failed = None          # reason the session could not be opened
         self.t_end = None
+        self.first_text_ts = None   # 11-15 voicefix: wall time the first non-empty partial arrived
 
     def _on_partial(self, text: str) -> None:
+        if text and self.first_text_ts is None:
+            self.first_text_ts = time.time()
         self.text = text
         if self._user_cb is not None:
             try:
@@ -728,8 +731,11 @@ def _duplex_episode_log(clf, d, actions, heard, path: str = "room") -> None:
     try:
         import json as _json
         onset = getattr(clf, "onset_ts", None)
-        q = getattr(actions, "first_pause_ts", None)
+        q = getattr(actions, "first_quiet_ts", None) or getattr(actions, "first_pause_ts", None)
         stopped = q is not None
+
+        def _rel(t):
+            return round((t - onset) * 1000.0, 1) if (t and onset) else None
         rec = {
             "ts": round(time.time(), 3), "path": path, "tier": d.tier.name, "reason": str(d.reason)[:80],
             "onset_ts": round(onset, 3) if onset else None,
@@ -741,7 +747,19 @@ def _duplex_episode_log(clf, d, actions, heard, path: str = "room") -> None:
             "voiced_ms": int(clf.voiced_ms), "fizzled": bool(clf.fizzled),
             "false_yield": bool(stopped and d.tier in (_duplex.Tier.NONE, _duplex.Tier.ACK,
                                                        _duplex.Tier.DEFER)),
+            # 11-15 voicefix: the per-episode timeline, all ms from the VAD onset (the onset itself is
+            # ~onset_ms after he started). audible_ms = first quiet + what the mouth had already sent
+            # ahead (its pace lead at the hold) + the 60 ms hold ramp - an ESTIMATE of when he heard me stop.
+            "hold_ms": _rel(getattr(actions, "first_hold_ts", None)),
+            "hold_rule": (str(getattr(clf, "hold_rule", "") or "").split(" ")[0] or None),
+            "cut_ms": _rel(getattr(actions, "first_pause_ts", None)),
+            "first_partial_ms": _rel(getattr(clf, "first_text_ts", None)),
+            "final_ms": _rel(getattr(clf, "final_ts", None)),
+            "mouth_lead_ms": getattr(actions, "mouth_lead_ms", None),
+            "resumed": int(getattr(actions, "resumed", 0) or 0),
         }
+        if rec["hold_ms"] is not None and rec["mouth_lead_ms"] is not None:
+            rec["audible_ms"] = round(rec["hold_ms"] + float(rec["mouth_lead_ms"]) + 60.0, 1)
         DUPLEX_EPISODE_LOG.parent.mkdir(parents=True, exist_ok=True)
         with open(DUPLEX_EPISODE_LOG, "a", encoding="utf-8") as f:
             f.write(_json.dumps(rec) + "\n")
@@ -2800,9 +2818,19 @@ def _barge_cut_marker(ctx) -> str:
     flushed = int(info.get("flushed", 0) or 0)
     if len(cut) > 160:
         cut = cut[:157] + "..."
+    heard_t = (info.get("heard_text") or "").strip()
+    unheard_t = (info.get("unheard_text") or "").strip()
     if cut:
         marker = (f'[cut mid-sentence at: "{cut}" | {played} sentence(s) fully heard, '
                   f"{flushed} never played]")
+        if "heard_text" in info and (heard_t or unheard_t):
+            # 11-15 voicefix: the mouth's playback cursor - how far into that sentence he actually heard
+            # me (a separate tag so the host/adaptive parsers of the line above are unchanged)
+            if len(heard_t) > 120:
+                heard_t = "..." + heard_t[-117:]
+            if len(unheard_t) > 120:
+                unheard_t = unheard_t[:117] + "..."
+            marker += f' [of that line he heard: "{heard_t}" - NOT heard: "{unheard_t}"]'
     elif flushed:
         marker = f"[cut between sentences | {played} heard, {flushed} never played]"
     elif played:
@@ -2841,6 +2869,11 @@ def _cut_mouth(ctx) -> None:
     _cancel_stall_bridge(ctx)
     drained = _drain_play_queue(ctx)
     ctx.barge_cut = {"cut": cut_chunk, "played": heard_n, "flushed": len(drained), "chunks": drained}
+    if cut_chunk:
+        cur = _mouth_cursor(ctx)          # 11-15: which words of the cut line he actually HEARD
+        if cur is not None:
+            ctx.barge_cut["heard_text"] = cur.get("heard") or ""
+            ctx.barge_cut["unheard_text"] = cur.get("unheard") or ""
     try:
         _req.urlopen(ctx.server_url + "/stop", timeout=3).read()
     except Exception:
@@ -2858,6 +2891,42 @@ def _mouth_duck(ctx, db: float, ttl_s: float = 3.0) -> None:
     404s - harmless (no duck, the rest of the ladder still works)."""
     try:
         _req.urlopen(f"{ctx.server_url}/duck?db={float(db):.1f}&ttl={float(ttl_s):.1f}", timeout=1).read()
+    except Exception:
+        pass
+
+
+def _mouth_hold(ctx, actions=None, ttl_s: float = 4.0) -> bool:
+    """11-15 voicefix: ask the mouth to HOLD at the playback cursor (resumable). False = it can't (an old
+    mouth / the StyleTTS2 mouth without /hold, or it is down) -> the caller falls back to cut/resume. The
+    hold expires in the mouth after ttl_s unless refreshed, so a lost unhold never leaves me silent."""
+    try:
+        import json as _json
+        r = _req.urlopen(f"{ctx.server_url}/hold?ttl={float(ttl_s):.1f}", timeout=1).read()
+        if actions is not None and getattr(actions, "mouth_lead_ms", None) is None:
+            try:
+                actions.mouth_lead_ms = int(_json.loads(r.decode("utf-8", "replace")).get("lead_ms"))
+            except Exception:
+                pass
+        return True
+    except Exception:
+        return False
+
+
+def _mouth_cursor(ctx) -> "dict | None":
+    """11-15 voicefix: the mouth's playback cursor for the current line {heard, unheard, played_s} - what
+    actually reached his ears (the pace lead subtracted). None = an old mouth / no answer within 0.3 s."""
+    try:
+        import json as _json
+        r = _req.urlopen(f"{ctx.server_url}/cursor", timeout=0.3).read()
+        d = _json.loads(r.decode("utf-8", "replace"))
+        return d if isinstance(d, dict) else None
+    except Exception:
+        return None
+
+
+def _mouth_unhold(ctx) -> None:
+    try:
+        _req.urlopen(f"{ctx.server_url}/unhold", timeout=1).read()
     except Exception:
         pass
 
@@ -2926,10 +2995,14 @@ def _cmd_bargein_watch_tiered(ctx, args: dict, live=None):
     def _log(m):
         print(f"[bargein_tiers] {m}", flush=True)
 
+    _hold_on = _duplex.hold_enabled(cfg)
     actions = _duplex.MouthActions(
         duck=lambda db: _mouth_duck(ctx, db), unduck=lambda: _mouth_duck(ctx, 0.0),
         pause=lambda: _cut_mouth(ctx),
-        resume=lambda: _restore_after_false_barge(ctx, "tiers: not a barge"), log=_log)
+        resume=lambda: _restore_after_false_barge(ctx, "tiers: not a barge"), log=_log,
+        hold=(lambda: _mouth_hold(ctx, actions)) if _hold_on else None,
+        unhold=(lambda: _mouth_unhold(ctx)) if _hold_on else None)
+    actions.mouth_lead_ms = None
     dev_idx = _trusted_mic_or_none(ctx)
     if dev_idx is None:
         return "[bargein_watch] no_barge"
@@ -3006,6 +3079,8 @@ def _cmd_bargein_watch_tiered(ctx, args: dict, live=None):
             bstream.close()
         if actions.state == "paused":
             _restore_after_false_barge(ctx, f"watcher error {e!r:.60}")
+        elif actions.state == "held":
+            _mouth_unhold(ctx)
         elif actions.state == "ducked":
             _mouth_duck(ctx, 0.0)
         return f"[bargein_watch] watcher error: {e!r}"
@@ -3055,8 +3130,12 @@ def _cmd_bargein_watch_tiered(ctx, args: dict, live=None):
     verdict = _voice_id_verdict(audio) if heard and _svs is None else None
     spk = _duplex.speaker_class(verdict, _svs is not None, owners)
     clf.question = bool(args.get("question")) or _line_asked_question(ctx)
+    clf.first_text_ts = getattr(bstream, "first_text_ts", None) if bstream is not None else None
+    if clf.first_text_ts is None and live is not None:
+        clf.first_text_ts = getattr(live, "first_text_ts", None)
     d = clf.update(_duplex.Observation(text=heard, final=True, speaker=spk, own_words=_own_fn(clf)))
-    was_paused = actions.state == "paused"
+    clf.final_ts = time.time()
+    was_paused = actions.state in ("paused", "held")
     actions.settle(d)
     _duplex_episode_log(clf, d, actions, heard, path="room")
     _log(f"{d.tier.name}: {d.reason} | {' > '.join(h[1] for h in clf.history)} | {heard[:60]!r}")

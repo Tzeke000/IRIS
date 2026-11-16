@@ -457,3 +457,54 @@ class WritePacer:
         if self.due is None or self.due < now:
             self.due = now
         self.due += n / float(self.sr)
+
+
+class LineCursor:
+    """What of the current line has actually been PLAYED (11-15 voicefix: "record what was actually spoken
+    so unheard text is not treated as delivered"). The producer adds (chunk index, chunk text, samples) as
+    audio is queued; the writer counts samples written; heard() maps the played samples back to words,
+    spreading each chunk's words evenly over its audio. lead_s (the pacer's not-yet-played estimate) is
+    subtracted, so a word still in the sink's buffer is not counted as heard. Style tags are dropped."""
+
+    _TAG = None
+
+    def __init__(self, sr: int):
+        self.sr = int(sr)
+        self.reset("")
+
+    def reset(self, line: str) -> None:
+        self.line = line or ""
+        self.chunks: dict = {}       # k -> [words, samples]
+        self.order: list = []
+        self.written = 0
+
+    @staticmethod
+    def _words(text: str) -> list:
+        import re as _re
+        return _re.sub(r"\[[^\]]*\]", " ", text or "").split()
+
+    def add(self, k, text: str, n: int) -> None:
+        if k not in self.chunks:
+            self.chunks[k] = [self._words(text), 0]
+            self.order.append(k)
+        self.chunks[k][1] += int(n)
+
+    def wrote(self, n: int) -> None:
+        self.written += int(n)
+
+    def heard(self, lead_s: float = 0.0) -> dict:
+        played = max(0, self.written - int(round(lead_s * self.sr)))
+        heard, unheard, left = [], [], played
+        for k in self.order:
+            words, n = self.chunks[k]
+            if left >= n:
+                heard += words
+                left -= n
+                continue
+            frac = (left / n) if n else 0.0
+            j = int(frac * len(words))
+            heard += words[:j]
+            unheard += words[j:]
+            left = 0
+        return {"heard": " ".join(heard), "unheard": " ".join(unheard), "played_s": round(played / self.sr, 2),
+                "queued_s": round(sum(v[1] for v in self.chunks.values()) / self.sr, 2)}

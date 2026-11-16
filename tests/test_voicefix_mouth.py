@@ -154,3 +154,18 @@ print(json.dumps({"ok": res["ok"], "before": before, "after": after, "n": int(si
     assert r["ok"] and r["after"] == r["n"], "unhold plays the whole line from the cursor"
     assert r["stop_reply"] == "stopping", "a stop while held is a plain cut (already silent), not a fade"
     assert r["ok2"] is False and r["held_after_stop"] is False
+
+
+def test_line_cursor_maps_played_samples_to_words():
+    c = W.LineCursor(SR)
+    c.reset("[warm, friendly] One two three four. Five six.")
+    c.add(0, "[warm, friendly] One two three four.", SR)       # 1 s
+    c.add(1, "Five six.", SR // 2)                              # 0.5 s
+    c.wrote(SR // 2)                                            # half of chunk 0 written
+    h = c.heard()
+    assert h["heard"] == "One two" and h["unheard"] == "three four. Five six."
+    c.wrote(SR)                                                 # 1.5 s written, 0.3 s still in the sink
+    h = c.heard(lead_s=0.3)
+    assert h["heard"] == "One two three four. Five" and h["unheard"] == "six."
+    c.reset("next")
+    assert c.heard()["heard"] == "" and c.written == 0

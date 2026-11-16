@@ -120,8 +120,37 @@ def test_real_speech_barges_with_cut_marker(rig):
     assert "/stop" in urls and ctx.bargein_fired
 
 
-def test_own_echo_pauses_then_resumes_the_reply(rig):
+def test_own_echo_holds_then_resumes_from_the_cursor(rig):
+    # 11-15 voicefix: a mouth with /hold - the echo HOLDs my line at the cursor and the final UNHOLDs it
+    # (continue mid-word); nothing is /stopped or re-queued
     urls, st = rig
+    st["script"], st["heard"], st["self"] = speech(900), "so let me show you", 0.83
+    ctx = Ctx()
+    out = core._cmd_bargein_watch_tiered(ctx, {"tiers": True}, None)
+    assert out.startswith("[bargein_watch] self_voice_dropped")
+    assert "/stop" not in urls and any(u.startswith("/hold") for u in urls) and urls[-1] == "/unhold"
+    q = [ctx.play_queue.get_nowait() for _ in range(ctx.play_queue.qsize())]
+    assert q == ["Sentence two."] and not ctx.bargein_fired
+
+
+def _old_mouth(monkeypatch, urls):
+    """A mouth without /hold (StyleTTS2 / pre-11-15 Fish): /hold and /cursor 404."""
+    class _Resp:
+        def read(self):
+            return b"ok"
+
+    def _open(u, timeout=0):
+        path = u.split("mouth.test")[1]
+        if path.startswith("/hold") or path.startswith("/cursor"):
+            raise OSError("404")
+        urls.append(path)
+        return _Resp()
+    monkeypatch.setattr(core._req, "urlopen", _open)
+
+
+def test_own_echo_pauses_then_resumes_the_reply_on_an_old_mouth(rig, monkeypatch):
+    urls, st = rig
+    _old_mouth(monkeypatch, urls)
     st["script"], st["heard"], st["self"] = speech(900), "so let me show you", 0.83
     ctx = Ctx()
     out = core._cmd_bargein_watch_tiered(ctx, {"tiers": True}, None)
@@ -129,6 +158,32 @@ def test_own_echo_pauses_then_resumes_the_reply(rig):
     assert "/stop" in urls
     q = [ctx.play_queue.get_nowait() for _ in range(ctx.play_queue.qsize())]
     assert q == ["Sentence one, half said.", "Sentence two."] and not ctx.bargein_fired
+
+
+def test_cut_marker_reports_what_he_heard(rig, monkeypatch):
+    # 11-15 voicefix: the mouth's /cursor -> the barge marker says which words of the cut line he heard
+    urls, st = rig
+
+    class _R:
+        def __init__(self, b):
+            self._b = b
+
+        def read(self):
+            return self._b
+
+    def _open(u, timeout=0):
+        path = u.split("mouth.test")[1]
+        urls.append(path)
+        if path == "/cursor":
+            return _R(b'{"heard": "Sentence one,", "unheard": "half said.", "played_s": 0.6}')
+        return _R(b"ok")
+    monkeypatch.setattr(core._req, "urlopen", _open)
+    st["script"], st["heard"] = speech(1600), "no use the other render"
+    ctx = Ctx()
+    out = core._cmd_bargein_watch_tiered(ctx, {"tiers": True}, None)
+    assert out.startswith('[barge-in] [cut mid-sentence at: "Sentence one, half said." | 0 sentence(s) fully heard, 1 never played]')
+    assert '[of that line he heard: "Sentence one," - NOT heard: "half said."]' in out
+    assert urls.index("/cursor") < urls.index("/stop")
 
 
 def test_unverified_speaker_is_deferred_not_barged(rig):
@@ -154,6 +209,17 @@ def test_short_unverified_overlap_only_ducks(rig):
 
 def test_cough_resumes(rig):
     urls, st = rig
+    st["script"], st["heard"] = speech(800), ""
+    ctx = Ctx()
+    out = core._cmd_bargein_watch_tiered(ctx, {"tiers": True}, None)
+    assert out == "[bargein_watch] interrupted (unclear)"
+    assert ctx.play_queue.qsize() == 1 and not ctx.bargein_fired      # held + unheld: nothing re-queued
+    assert "/stop" not in urls and urls[-1] == "/unhold"
+
+
+def test_cough_resumes_on_an_old_mouth(rig, monkeypatch):
+    urls, st = rig
+    _old_mouth(monkeypatch, urls)
     st["script"], st["heard"] = speech(800), ""
     ctx = Ctx()
     out = core._cmd_bargein_watch_tiered(ctx, {"tiers": True}, None)
@@ -274,3 +340,26 @@ def test_self_voice_kept_episode_still_dropped(rig):
     ctx.now_playing = "Is it bigger than a breadbox?"
     out = core._cmd_bargein_watch_tiered(ctx, {"tiers": True}, None)
     assert out.startswith("[bargein_watch] self_voice_dropped")
+
+
+def test_episode_log_has_the_voicefix_timeline(rig, monkeypatch, tmp_path):
+    import json
+    urls, st = rig
+    log = tmp_path / "ep.jsonl"
+    monkeypatch.setattr(core, "DUPLEX_EPISODE_LOG", log)
+
+    class _R:
+        def __init__(self, b):
+            self._b = b
+
+        def read(self):
+            return self._b
+    monkeypatch.setattr(core._req, "urlopen", lambda u, timeout=0: _R(
+        b'{"held": true, "ttl_s": 4.0, "lead_ms": 180}' if "/hold" in u else b"ok"))
+    st["script"], st["heard"] = speech(1600), "no use the other render"
+    core._cmd_bargein_watch_tiered(Ctx(), {"tiers": True}, None)
+    rec = json.loads(log.read_text().splitlines()[-1])
+    assert rec["tier"] == "BARGE" and rec["hold_ms"] is not None and rec["hold_rule"] == "voice"
+    assert rec["mouth_lead_ms"] == 180 and rec["audible_ms"] == round(rec["hold_ms"] + 240.0, 1)
+    assert rec["cut_ms"] is not None and rec["cut_ms"] >= rec["hold_ms"] and rec["final_ms"] >= rec["cut_ms"]
+    assert rec["yield_ms"] == rec["hold_ms"]
