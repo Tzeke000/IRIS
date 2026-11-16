@@ -32,45 +32,109 @@ def _dbfs(x: np.ndarray) -> float:
 
 
 class MouthActions:
-    """Applies tier decisions to the mouth idempotently. state: normal | ducked | paused."""
+    """Applies tier decisions to the mouth idempotently. state: normal | ducked | held | paused.
 
-    def __init__(self, duck=None, unduck=None, pause=None, resume=None, log=None):
+    held (11-15 voicefix): the mouth's resumable HOLD - audio stops at the playback cursor, the line and
+    its queue stay put, unhold continues from the exact sample. Needs hold/unhold callables; hold()
+    returns False when the mouth can't (an old mouth without /hold) and the old ladder runs instead.
+    With hold available, a provisional PAUSE also holds (so a false yield resumes seamlessly, not by
+    re-speaking the sentence); only BARGE - or a final PAUSE - cuts (pause = /stop + keep the reply)."""
+
+    def __init__(self, duck=None, unduck=None, pause=None, resume=None, log=None, hold=None, unhold=None):
         self._duck, self._unduck = duck, unduck
         self._pause, self._resume = pause, resume
+        self._hold, self._unhold = hold, unhold
         self._log = log or (lambda m: None)
         self.state = "normal"
         self._duck_ts = 0.0
+        self._hold_ts = 0.0
+        self.hold_ok = hold is not None      # flips False the first time the mouth says it can't hold
         self.calls: list = []        # (action, tier) for tests / the episode log
-        self.first_pause_ts = None   # wall time the mouth was first stopped (duplex scoreboard: yield latency)
-        self.resumed = 0             # pauses/ducks put back (a pause that resumed = a false yield)
+        self.first_pause_ts = None   # wall time the mouth was first CUT (/stop)
+        self.first_hold_ts = None    # wall time the mouth was first HELD (11-15)
+        self.resumed = 0             # pauses/ducks/holds put back (a stop that resumed = a false yield)
+
+    @property
+    def first_quiet_ts(self):
+        """When my audio first stopped (hold or cut) - the duplex scoreboard's yield moment."""
+        ts = [t for t in (self.first_hold_ts, self.first_pause_ts) if t is not None]
+        return min(ts) if ts else None
 
     def _call(self, fn, name, *a):
         self.calls.append(name)
         if name == "pause" and self.first_pause_ts is None:
             self.first_pause_ts = time.time()
-        elif name == "resume":
+        elif name in ("resume", "unhold"):
             self.resumed += 1
         if fn is None:
-            return
+            return None
         try:
-            fn(*a)
+            return fn(*a)
         except Exception as e:  # noqa: BLE001  (a failed duck must never break the watch)
             self._log(f"mouth action {name} failed: {e!r}")
+            return False
+
+    def _try_hold(self) -> bool:
+        """Enter (or refresh) the hold. False = this mouth can't hold (fall back to the old ladder)."""
+        if not self.hold_ok:
+            return False
+        now = time.monotonic()
+        if self.state == "held":
+            if now - self._hold_ts > DUCK_REFRESH_S:   # the mouth's hold has a TTL: keep it alive
+                self._hold_ts = now
+                if self._hold is not None:
+                    try:
+                        self._hold()
+                    except Exception:
+                        pass
+            return True
+        t = time.time()
+        ok = self._call(self._hold, "hold")
+        if ok is False:
+            self.calls.pop()
+            self.hold_ok = False
+            self._log("mouth can't hold (old mouth?) - falling back to duck/pause")
+            return False
+        if self.state == "ducked":
+            self._call(self._unduck, "unduck")
+        if self.first_hold_ts is None:
+            self.first_hold_ts = t
+        self._hold_ts = now
+        self.state = "held"
+        return True
+
+    def _release(self) -> None:
+        if self.state == "paused":
+            self._call(self._resume, "resume")
+        elif self.state == "held":
+            self._call(self._unhold, "unhold")
+        elif self.state == "ducked":
+            self._call(self._unduck, "unduck")
+        self.state = "normal"
+
+    def _cut(self) -> None:
+        if self.state == "ducked":
+            self._call(self._unduck, "unduck")      # resumed audio must come back at full volume
+        self._call(self._pause, "pause")
+        self.state = "paused"
 
     def apply(self, d) -> None:
         if d.resume:
-            if self.state == "paused":
-                self._call(self._resume, "resume")
-            elif self.state == "ducked":
-                self._call(self._unduck, "unduck")
-            self.state = "normal"
+            self._release()
             return
-        if d.tier in (Tier.PAUSE, Tier.BARGE):
+        if d.tier == Tier.BARGE or (d.tier == Tier.PAUSE and not d.provisional):
             if self.state != "paused":
-                if self.state == "ducked":
-                    self._call(self._unduck, "unduck")      # resumed audio must come back at full volume
-                self._call(self._pause, "pause")
-                self.state = "paused"
+                self._cut()
+            return
+        if d.tier == Tier.PAUSE:
+            if self.state != "paused" and not self._try_hold():
+                self._cut()
+            return
+        if getattr(d, "hold", False) and self.state != "paused":
+            if self._try_hold():
+                return
+        if self.state == "held":
+            self._try_hold()                         # refresh; holds only end via resume/settle
             return
         if d.gain_db < 0 and self.state != "paused":
             now = time.monotonic()
@@ -83,14 +147,16 @@ class MouthActions:
         """Episode over: leave the mouth in the state the FINAL decision implies."""
         if d.tier in (Tier.BARGE,) or (d.tier == Tier.PAUSE and not d.resume):
             if self.state != "paused":
-                self.apply(d)
+                self._cut()
             return
-        # NONE / ACK / DEFER: I keep (or go back to) talking at full volume
-        if self.state == "paused":
-            self._call(self._resume, "resume")
-        elif self.state == "ducked":
-            self._call(self._unduck, "unduck")
-        self.state = "normal"
+        # NONE / ACK / DEFER: I keep (or go back to) talking at full volume - from the cursor if held
+        self._release()
+
+
+def hold_enabled(cfg) -> bool:
+    """The early resumable hold is on (tier_hold_ms / tier_hold_cues, env IRIS_EARLY_HOLD=0 = off). Off ->
+    the caller passes no hold/unhold to MouthActions, so PAUSE cuts exactly as before 11-15."""
+    return bool(getattr(cfg, "hold_ms", 0) or getattr(cfg, "hold_cues", 0))
 
 
 def tiered_accumulate(frame_prob_iter, is_speaking, actions: MouthActions, *,
@@ -182,7 +248,7 @@ def tiered_accumulate(frame_prob_iter, is_speaking, actions: MouthActions, *,
             silence = 0
         else:
             silence += 1
-        clf.mouth_speaking = bool(is_speaking()) or actions.state == "paused"
+        clf.mouth_speaking = bool(is_speaking()) or actions.state in ("paused", "held")
         txt = text_fn() if text_fn else None
         d = clf.update(Observation(voiced_ms=voiced_ms,
                                    level_dbfs=float(np.mean(voiced_lvls[-30:])) if voiced_lvls else None,

@@ -97,6 +97,15 @@ STOP_PHRASES = (
 )
 WAKE_NAMES = ("iris",)
 
+# Correction cues (11-15 voicefix, Zeke + Vale plan): a word that, said over me, means he is pushing back -
+# "no", "but", "actually", "wrong". Seen anywhere in the live partial (my echo subtracted) it HOLDs my mouth
+# at once (a resumable pause, see Decision.hold) - long before the 2nd/3rd word or pause_ms. A hold is
+# cheap: if the final turns out to be an ack the mouth resumes from the exact sample it stopped on.
+HOLD_CUES = {
+    "no", "nope", "nah", "wait", "but", "actually", "hold", "hang", "stop", "sorry", "wrong", "not",
+    "isn't", "wasn't", "don't", "didn't", "doesn't", "hey", "however", "except", "incorrect",
+}
+
 _WS = re.compile(r"\s+")
 _PUNCT = re.compile(r"[^a-z0-9' -]+")
 
@@ -288,6 +297,9 @@ class TierConfig:
     duck_db: float = -12.0       # how much DUCK lowers my mouth
     pause_words: int = 2         # 11-15: this many real (non-backchannel, non-own) words -> PAUSE now; 0 = off
     self_echo: int = 1           # 11-15: subtract my own played words from heard text (0 = off)
+    hold_ms: int = 500           # 11-15 voicefix: this much of HIS voiced speech (not my echo, partial not an
+                                 # ack so far) -> HOLD the mouth (resumable pause, playback cursor kept); 0 = off
+    hold_cues: int = 1           # 11-15 voicefix: a correction cue word in the partial -> HOLD at once (0 = off)
     self_echo_max_ms: int = 0    # cap on voiced time the gate may write off as my echo (0 = no cap): past
                                  # it the duration ladder counts again, so his voice MASKED by a loud echo
                                  # of mine (speakers, no AEC) still stops me eventually
@@ -306,6 +318,8 @@ class TierConfig:
             c.pause_words = 0            # env kill switch for the word-evidence yield
         if os.environ.get("IRIS_SELF_ECHO_GATE", "").strip() == "0":
             c.self_echo = 0
+        if os.environ.get("IRIS_EARLY_HOLD", "").strip() == "0":
+            c.hold_ms, c.hold_cues = 0, 0     # env kill switch for the early resumable hold
         return c
 
 
@@ -333,6 +347,16 @@ class Decision:
     enqueue: bool = False                  # hand his words to cognition as a turn
     fenced: bool = False                   # ... as an UNVERIFIED-speaker (talk-only) turn
     ack_text: "str | None" = None
+    hold: bool = False                     # 11-15: HOLD the mouth now (resumable pause at the playback
+                                           # cursor) - provisional only; the final resumes or cuts
+
+
+def hold_cue(text: str) -> "str | None":
+    """The first correction cue word in text ("yeah but" -> 'but'), else None."""
+    for w in norm(text).split():
+        if w in HOLD_CUES:
+            return w
+    return None
 
 
 @dataclass
@@ -362,6 +386,9 @@ class OverlapClassifier:
     yield_rule: "str | None" = None        # which rule first stopped the mouth (scoreboard)
     yield_words_n: int = 0                 # real words in hand when the mouth was first stopped
     eff_text: str = ""                     # latest text with my echo subtracted
+    held: bool = False                     # 11-15: the early resumable hold fired in this episode
+    hold_rule: "str | None" = None         # why it fired (scoreboard)
+    hold_vms: float = 0.0                  # his voiced ms when it fired
     echo_voiced_ms: float = 0.0            # voiced time that was my own echo (not counted as his)
     _echo_key: "tuple | None" = field(default=None, repr=False)
     _echo_val: tuple = field(default=("", 0), repr=False)
@@ -407,6 +434,50 @@ class OverlapClassifier:
         d = self._update(obs)
         if not d.provisional:
             d = self._keep_rules(d)
+        else:
+            d = self._hold_rules(d)
+        return d
+
+    def _hold_rules(self, d: Decision) -> Decision:
+        """11-15 voicefix (Zeke + Vale plan: "separate the decision to pause speech from the decision to
+        answer"): a provisional HOLD - stop my audio at the playback cursor WITHOUT deciding the turn.
+        Fires on acoustic evidence (hold_ms of his voiced speech, my echo's share removed, partial not an
+        ack so far) or a correction cue word in the partial. Once held, it stays held until the final
+        (which resumes from the cursor: ack / noise / echo / defer, or cuts: barge) or an explicit resume.
+        Never: when the mouth is idle, on a critical line, on my own voice/echo, or below the level gate."""
+        c = self.cfg
+        if d.resume:
+            self.held = False
+            return d
+        if d.tier >= Tier.PAUSE:
+            return d                          # already stopping (the actions layer may still hold)
+        if self.held and d.reason.startswith("self-echo"):
+            self.held = False                 # the "voice" that held me was my own echo: play on
+            d.resume = True
+            return d
+        if self.held:
+            d.hold = True
+            return d
+        if self.critical or not (self.mouth_speaking or self.mouth_seen) or self.speaker == "self":
+            return d
+        if d.reason.startswith("self-echo") or not self._loud_enough():
+            return d
+        txt = self.eff_text
+        absorbed = self.echo_voiced_ms if c.self_echo_max_ms <= 0 else min(self.echo_voiced_ms, c.self_echo_max_ms)
+        vms = max(0.0, self.voiced_ms - absorbed)
+        rule = None
+        cue = hold_cue(txt) if (c.hold_cues and txt) else None
+        if cue:
+            rule = f"cue word {cue!r}"
+        elif c.hold_ms > 0 and vms >= c.hold_ms and not (txt and is_backchannel(txt)) \
+                and not (txt and is_hesitation(txt)):
+            rule = f"voice {int(vms)} ms"
+        if rule is None:
+            return d
+        self.held, self.hold_rule, self.hold_vms = True, rule, vms
+        self.history.append((self.tier.name, self.tier.name, "hold: " + rule))
+        d.hold = True
+        d.reason = d.reason + " +hold (" + rule + ")"
         return d
 
     def _keep_rules(self, d: Decision) -> Decision:
