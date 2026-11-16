@@ -177,6 +177,43 @@ script. The voice description is canonical in `CLAUDE.md` "How you sound".
   (see `voice/iris_backchannel.py` DEFAULTS). Clips live in the Fish mouth (`POST /backchannel`,
   `GET /backchannel` diagnostics, `GET /backchannel/prime`); the StyleTTS2 mouth has no endpoint, so the
   lane switches itself off there (logged once). Logs: `[backchannel] FIRE / played / not played`.
+- **Yield on words (11-15, duplex borrow #1, default ON, hot):** while I talk, a barge partial with
+  >= `tier_pause_words` (voice_control.json, default 2; 0 = off) real words - not backchannel/hesitation
+  tokens, not my own echoed words - PAUSEs me at once instead of waiting `tier_pause_ms`. Env kill switch
+  `IRIS_YIELD_ON_WORDS=0` (voice.env/stack.env). Same classifier in VR (`IRIS_VR_TIERS`) - it picks this up.
+- **Self-echo text gate (11-15, borrow #3, default ON, hot):** the daemon times every chunk the mouth plays
+  (`ctx.own_play`); runs of heard words matching what I played in the episode window (+0.6 s echo delay)
+  are subtracted before any rule. All-mine (or mine + 1 stray word) = my echo: no stop; the final returns
+  `[bargein_watch] self_echo_dropped (N words)` (a stray word is handed over as `[barge-defer]`). Off:
+  `tier_self_echo: 0` or `IRIS_SELF_ECHO_GATE=0`. `tier_self_echo_max_ms` (default 0 = no cap) caps how
+  much voiced time may be written off as my echo - set it if speakers (no AEC) come back, where a loud
+  echo can mask him from the ASR. Room only: my VR body does NOT pass `own_words` yet.
+- **Duplex scoreboard (11-15, borrow #6):** every talk-over-me episode writes one counts-only line to
+  `state/health/duplex_episodes.jsonl`; `scripts/server/latency_report.py --duplex` prints yield latency,
+  what stopped me, false yields, takeover-on-backchannel, self-echo drops and answer latency next to the
+  PersonaPlex/Full-Duplex-Bench row (`--journal FILE` reads an ears journal dump for older history).
+  Offline replays: `scripts/duplex/duplex_replay.py`, `scripts/duplex/echo_text_replay.py`.
+- **Early resumable HOLD (11-15 voicefix, Zeke + Vale plan; default ON, hot):** the pause decision is split from
+  the turn decision. While I talk, his voice (`tier_hold_ms`, default 600 ms voiced, my echo's share removed,
+  partial not an ack so far) or a correction cue word in the partial (`tier_hold_cues`: no / but / actually /
+  wrong / wait / not ...) HOLDs the mouth at the playback cursor (Fish `GET /hold?ttl=4`, refreshed every ~1 s
+  while he talks, expires on its own). The final decides: ack / echo / cough / defer -> `GET /unhold` (continue
+  mid-word, nothing re-spoken); barge -> `/stop` (a plain cut - already silent). A provisional PAUSE (word rule,
+  `tier_pause_ms`) also holds. Off: `tier_hold_ms: 0` + `tier_hold_cues: 0`, or `IRIS_EARLY_HOLD=0`. A mouth
+  without `/hold` (StyleTTS2, an old Fish) falls back to the old duck/pause/cut ladder by itself.
+- **Write pacer (11-15 voicefix, Fish mouth):** `FISH_PACE_AHEAD_MS` (default 150, 0 = off) keeps the mouth at most
+  that far ahead of real time. Unpaced it runs ~260-410 ms ahead (socket buffers + the tower device buffer;
+  `scripts/duplex/sink_lag_bench.py`), and every hold / duck / hush-fade is heard that much later. Raise it if
+  my voice ever crackles (network jitter > the window = an underrun).
+- **Playback cursor (11-15 voicefix):** Fish `GET /cursor` -> `{heard, unheard, played_s}` for the current line
+  (the pace lead subtracted). A barge marker now ends with `[of that line he heard: "..." - NOT heard: "..."]`
+  so I know exactly where I was cut; the `[cut mid-sentence at: ... | N sentence(s) fully heard, M never
+  played]` part is unchanged for the host's parsers.
+- **Episode timeline (11-15 voicefix):** `state/health/duplex_episodes.jsonl` also carries `hold_ms`, `hold_rule`,
+  `cut_ms`, `first_partial_ms`, `final_ms`, `mouth_lead_ms`, `audible_ms` (estimate) - all ms from the VAD
+  onset; `yield_ms` is now the first quiet (hold or cut). Offline checks: `scripts/duplex/voicefix_replay.py`.
+- **End of turn (11-15 voicefix):** the lexical judge now holds open "the problem is", "what I want is",
+  "Um, so", "Okay so" (mid-thought) - more grace instead of answering into his pause.
 - **Live partial for other processes:** `iris_live_words.read_current()` returns what he is saying right
   now (in-progress, < 3 s old) from `state/voice/live_partial.json`; display-only, never a turn.
 

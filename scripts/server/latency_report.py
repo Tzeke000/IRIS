@@ -23,6 +23,24 @@ plus, for worker tasks (worker.py), per kind: queue (admitted->running) and run 
 
     latency_report.py [--days 7] [--json] [--db PATH]
     latency_report.py --transcript [PATH] [--split-ts EPOCH] [--days 7] [--json]
+    latency_report.py --duplex [EPISODES_JSONL] [--journal EARS_LOG] [--days 7] [--json] [--db PATH]
+
+--duplex (2026-11-15, duplex borrow #6) is the Full-Duplex-Bench-style scoreboard for talk-over-me
+episodes, read from state/health/duplex_episodes.jsonl (one counts-only line per episode, written by the
+ears daemon since the 11-15 duplex build):
+    yield latency      his speech onset -> my mouth's first /stop, over episodes that really were his turn
+                       (final BARGE/PAUSE). PersonaPlex: 0.24-0.40 s.
+    yield rule mix     what stopped me: words (>=2 real words), speech (the duration ladder), taking the
+                       floor (>=3 words / >=1.4 s), explicit stop, addressed to me
+    false yields       I stopped, then the final said it was nothing for me (ack / my echo / noise) and the
+                       reply was put back - per resolution; "on backchannels" = ACK episodes where I stopped
+                       / all ACK episodes (Full-Duplex-Bench "takeover on backchannel"; PersonaPlex 0.27-0.33)
+    self-echo drops    episodes the self-echo text gate closed as my own words
+    answer latency     speech_end->first_audio from the event store (p50/p90), when the DB is there
+--journal parses the ears journal's "[bargein_tiers] TIER: reason | history | text" lines instead (the
+history before the episode log existed: one tier per 32 ms frame from the onset, so yield_ms is estimated
+as frames x 32 ms). Takeover-during-pause and backchannel rate need EOT/backchannel logs not kept yet:
+reported as "not recorded".
 
 --transcript is the v2 side of the comparison: v2 never recorded stage timestamps, but every turn on
 every stack lands in state/transcript.jsonl, so the one stage BOTH can measure is `reply` = a user line
@@ -284,6 +302,140 @@ def render_text(rep: dict) -> str:
     return "\n".join(out)
 
 
+# ---------------------------------------------------------------- duplex scoreboard (11-15)
+DUPLEX_LOG = ROOT / "state" / "health" / "duplex_episodes.jsonl"
+FRAME_MS = 32.0
+DUPLEX_REFERENCE = {   # Full-Duplex-Bench, PersonaPlex paper Table 2 [released checkpoint, Table 6]
+    "yield_s": "PersonaPlex 0.40 [0.24], Moshi 0.26, Gemini 1.18",
+    "takeover_on_backchannel": "PersonaPlex 0.33 [0.27], Moshi 1.00, Gemini 0.09",
+    "turn_latency_s": "PersonaPlex 0.07 [0.17], Moshi 0.27, Gemini 1.30",
+}
+_TURN_TIERS = ("BARGE", "PAUSE")
+_NOT_FOR_ME = ("ACK", "NONE", "DEFER")
+_RE_TIER_LINE = None
+
+
+def _rule_of(reason: str) -> str:
+    import re
+    r = re.split(r"[:(0-9]", str(reason or ""))[0].strip()
+    return r or "?"
+
+
+def read_duplex_episodes(path: Path, since: float = 0.0) -> list[dict]:
+    out = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and float(r.get("ts", 0) or 0) >= since:
+                    out.append(r)
+    except OSError:
+        pass
+    return out
+
+
+def parse_tier_journal(lines, since: float = 0.0) -> list[dict]:
+    """Ears journal lines -> duplex episode dicts (the shape the daemon now logs). Each
+    '[bargein_tiers] TIER: reason | NONE > DUCK > PAUSE > ... | 'text'' line is one episode; the history
+    has one entry per 32 ms frame from the onset, so the first PAUSE/BARGE index x 32 ms ~ yield_ms."""
+    import re
+    from datetime import datetime
+    global _RE_TIER_LINE
+    if _RE_TIER_LINE is None:
+        _RE_TIER_LINE = re.compile(r"^(\S+) .*?\[bargein_tiers\] ([A-Z]+): (.*?) \| ((?:[A-Z]+)(?: > [A-Z]+)*) \| (.*)$")
+    out = []
+    for line in lines:
+        m = _RE_TIER_LINE.match(line.rstrip("\n"))
+        if not m:
+            continue
+        try:
+            ts = datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S%z").timestamp()
+        except ValueError:
+            ts = 0.0
+        if ts < since:
+            continue
+        tier, reason, hist, text = m.group(2), m.group(3), m.group(4).split(" > "), m.group(5)
+        idx = next((i for i, h in enumerate(hist) if h in _TURN_TIERS), None)
+        text = text.strip().strip("'\"")
+        out.append({"ts": ts, "path": "room", "tier": tier, "reason": reason[:80],
+                    "yield_ms": (idx * FRAME_MS) if idx is not None else None,
+                    "yield_rule": "n/a (journal)" if idx is not None else None,
+                    "words": len(text.split()), "echo_dropped": 0,
+                    "false_yield": idx is not None and tier in _NOT_FOR_ME, "source": "journal"})
+    return out
+
+
+def duplex_report(episodes: list[dict], voice_overall: dict | None = None) -> dict:
+    n = len(episodes)
+    by_tier: dict = defaultdict(int)
+    for e in episodes:
+        by_tier[str(e.get("tier"))] += 1
+    turns = [e for e in episodes if e.get("tier") in _TURN_TIERS]
+    ylat = [float(e["yield_ms"]) / 1000.0 for e in turns if e.get("yield_ms") is not None]
+    rules: dict = defaultdict(lambda: {"n": 0, "yield": []})
+    for e in turns:
+        if e.get("yield_ms") is None:
+            continue
+        r = e.get("yield_rule") or "?"
+        rules[r]["n"] += 1
+        rules[r]["yield"].append(float(e["yield_ms"]) / 1000.0)
+    fy: dict = {}
+    for t in _NOT_FOR_ME:
+        eps = [e for e in episodes if e.get("tier") == t]
+        k = sum(1 for e in eps if e.get("false_yield"))
+        fy[t] = {"n": len(eps), "stopped": k, "rate": _r(k / len(eps)) if eps else None}
+    echo = [e for e in episodes if (e.get("echo_dropped") or 0) > 0]
+    rep = {
+        "episodes": n, "by_tier": dict(sorted(by_tier.items())),
+        "yield_latency": summarize(ylat),
+        "turns_never_stopped": sum(1 for e in turns if e.get("yield_ms") is None),
+        "yield_rules": {r: {"n": v["n"], **{k: x for k, x in summarize(v["yield"]).items() if k != "n"}}
+                        for r, v in sorted(rules.items())},
+        "false_yields": fy,
+        "false_yields_total": sum(v["stopped"] for v in fy.values()),
+        "takeover_on_backchannel": fy["ACK"]["rate"],
+        "self_echo": {"episodes_with_echo_words": len(echo),
+                      "closed_as_echo": sum(1 for e in episodes if str(e.get("reason", "")).startswith("self-echo"))},
+        "answer_latency": (voice_overall or {}).get("speech_end->first_audio"),
+        "not_recorded": ["takeover during his pauses (needs EOT decision log)",
+                         "backchannel rate per minute of his speech (needs my backchannel log)"],
+        "reference": DUPLEX_REFERENCE,
+    }
+    return rep
+
+
+def render_duplex(rep: dict) -> str:
+    if not rep["episodes"]:
+        return "duplex: no episodes" + (f" ({rep.get('source')})" if rep.get("source") else "")
+    y = rep["yield_latency"]
+    out = [f"duplex scoreboard - {rep['episodes']} talk-over-me episodes ({rep.get('source', '')})",
+           "  by final tier: " + "  ".join(f"{k}={v}" for k, v in rep["by_tier"].items()),
+           f"  yield latency (onset -> my mouth stops, his real turns): n={y['n']} p50={_fmt(y['p50'])} "
+           f"p90={_fmt(y['p90'])}   [ref {rep['reference']['yield_s']}]",
+           f"  his turns where I never stopped (my line had ended): {rep['turns_never_stopped']}"]
+    if rep["yield_rules"]:
+        out.append("  what stopped me: " + "  ".join(
+            f"{r} n={v['n']} p50={_fmt(v['p50'])}" for r, v in rep["yield_rules"].items()))
+    fy = rep["false_yields"]
+    out.append("  false yields (stopped, then put back): " + "  ".join(
+        f"{t} {v['stopped']}/{v['n']}" for t, v in fy.items()) + f"   total {rep['false_yields_total']}")
+    tb = rep["takeover_on_backchannel"]
+    out.append(f"  takeover on backchannel: {'-' if tb is None else f'{tb:.2f}'}   "
+               f"[ref {rep['reference']['takeover_on_backchannel']}]")
+    se = rep["self_echo"]
+    out.append(f"  self-echo: {se['episodes_with_echo_words']} episodes had my words subtracted, "
+               f"{se['closed_as_echo']} closed as my own echo")
+    a = rep.get("answer_latency")
+    out.append("  answer latency (his speech end -> my first audio): " +
+               (f"n={a['n']} p50={_fmt(a['p50'])} p90={_fmt(a['p90'])}" if a else "no event-store data") +
+               f"   [ref {rep['reference']['turn_latency_s']}]")
+    out.append("  not recorded: " + "; ".join(rep["not_recorded"]))
+    return "\n".join(out)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="p50/p90 stage latencies from the V3 event store")
     ap.add_argument("--days", type=int, default=7)
@@ -293,7 +445,33 @@ def main(argv: list[str] | None = None) -> int:
                     help="v2-comparable reply latency from the shared transcript (default state/transcript.jsonl)")
     ap.add_argument("--split-ts", type=float, default=None,
                     help="with --transcript: compare the `days` before this epoch vs the `days` after")
+    ap.add_argument("--duplex", nargs="?", const=str(DUPLEX_LOG), default=None,
+                    help="duplex scoreboard from the ears' episode log (default state/health/duplex_episodes.jsonl)")
+    ap.add_argument("--journal", default=None,
+                    help="with --duplex: parse an ears journal dump ([bargein_tiers] lines) instead of the log")
     a = ap.parse_args(argv)
+    if a.duplex is not None:
+        since = time.time() - max(1, a.days) * 86400
+        if a.journal:
+            with open(a.journal, encoding="utf-8", errors="replace") as f:
+                eps = parse_tier_journal(f, since)
+            src = f"journal {a.journal}, yield estimated from 32 ms frames"
+        else:
+            eps = read_duplex_episodes(Path(a.duplex), since)
+            src = a.duplex
+        voice = None
+        c = open_ro(Path(a.db) if a.db else default_db())
+        if c is not None:
+            try:
+                voice = build(c, max(1, a.days)).get("overall", {}).get("*")
+            except sqlite3.Error:
+                voice = None
+            finally:
+                c.close()
+        rep = duplex_report(eps, voice)
+        rep["source"], rep["days"] = src, max(1, a.days)
+        print(json.dumps(rep, indent=1) if a.json else render_duplex(rep))
+        return 0
     if a.transcript is not None:
         rep = transcript_report(Path(a.transcript), max(1, a.days), a.split_ts)
         print(json.dumps(rep, indent=1) if a.json else render_transcript(rep))
