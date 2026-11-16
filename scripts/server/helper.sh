@@ -50,6 +50,10 @@ done
 # 11-10: powersfw_1110 was OOM-killed at the 8G default after 25 min (Godot suites in its cgroup). A VR brief (mentions
 # vr.sh) defaults to 16G unless --mem was given explicitly.
 [ -z "${MEM_SET:-}" ] && grep -q 'vr\.sh' "$PROMPT_FILE" && MEM=16G && echo "helper: VR brief ⇒ --mem 16G" >&2
+# 11-15 19:53: I launched FOUR helpers with `--mem 16` / `--mem 20` (no unit) ⇒ systemd MemoryMax=16 BYTES ⇒ every one was
+# OOM-killed in its first second (peak_mem "16B", cpu 0). A bare number now means GiB; anything under 1G is refused.
+[[ "$MEM" =~ ^[0-9]+$ ]] && { echo "helper: --mem $MEM has no unit ⇒ ${MEM}G" >&2; MEM=${MEM}G; }
+[[ "$MEM" =~ ^[0-9]+(\.[0-9]+)?[GT]$ ]] || { echo "helper: --mem '$MEM' refused — use e.g. 16G (a helper needs ≥1G)" >&2; exit 2; }
 OUT="$ROOT/state/helpers"; mkdir -p "$OUT"
 cp "$PROMPT_FILE" "$OUT/$NAME.prompt.md"
 # Standing rules every helper gets (11-02: a helper's FAKE Discord-shaped test token blocked a push - GitHub
