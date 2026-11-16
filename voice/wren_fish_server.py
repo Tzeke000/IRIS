@@ -231,6 +231,19 @@ try:
 except Exception:
     _DUCK = None
 
+# Resumable HOLD + write pacer (11-15 voicefix, Zeke + Vale plan). GET /hold?ttl=4 ramps my line down
+# (~60 ms) and WAITS at the playback cursor; GET /unhold continues from the exact next sample; a hold
+# expires after ttl unless refreshed. The pacer keeps the mouth <= FISH_PACE_AHEAD_MS ahead of real time
+# so a hold/duck/fade at the mouth is HEARD within that (0 = off: the old run-ahead into the socket buffers).
+PACE_AHEAD_MS = max(0.0, min(float(os.environ.get("FISH_PACE_AHEAD_MS", "250") or 0), 5000.0))
+try:
+    from iris_duplex_watch import MouthHold as _MouthHold, WritePacer as _WritePacer  # type: ignore
+    _HOLD = _MouthHold(SAMPLE_RATE)
+    _PACER = _WritePacer(SAMPLE_RATE, PACE_AHEAD_MS / 1000.0)
+except Exception:
+    _HOLD = None
+    _PACER = None
+
 _SPEAK_LOCK = threading.Lock()
 _READY = False
 _STOP = threading.Event()
@@ -1395,6 +1408,8 @@ def _request_stop(fade_ms: "float | None" = None) -> str:
     """Interrupt in-flight playback (barge-in). Hard stop = flag + abort the stream. With a fade
     (FISH_HUSH_FADE_MS, or GET /stop?fade_ms=N) and audio actually flowing, trail off instead."""
     ms = HUSH_FADE_MS if fade_ms is None else max(0.0, min(float(fade_ms), 2000.0))
+    if _HOLD is not None and _HOLD.active():
+        ms = 0.0                                     # held = already silent: a stop is a plain cut
     if ms > 0 and not _STOP.is_set() and time.time() - _FADE["last_write"] < 0.5:
         n = int(SAMPLE_RATE * ms / 1000.0)
         with _FADE_LOCK:
@@ -1415,6 +1430,8 @@ def _hard_stop() -> None:
     with _FADE_LOCK:
         _FADE.update(left=0, total=0)
     _STOP.set()
+    if _HOLD is not None:
+        _HOLD.release()                              # the next line must not start held
     s = _OUT_STREAM
     if s is not None:
         try:
@@ -1471,6 +1488,20 @@ def _emit_amp(block) -> None:
         pass
 
 
+def _hold_wait() -> bool:
+    """Writer side of /hold: wait at the cursor while held. False = a /stop arrived meanwhile."""
+    t0 = time.monotonic()
+    while _HOLD is not None and _HOLD.waiting():
+        if _STOP.is_set():
+            return False
+        time.sleep(0.01)
+    if _PACER is not None:
+        _PACER.reset()                    # the sink drained during the hold: restart the play clock
+    if _HOLD is not None and _HOLD.expired and time.monotonic() - t0 > 0.2:
+        _log(f"hold ended after {time.monotonic() - t0:.1f}s (expired={_HOLD.expired})")
+    return not _STOP.is_set()
+
+
 def _write_stream(stream, arr, stop_aware: bool = True) -> bool:
     if arr is None or not getattr(arr, "size", 0):
         return True
@@ -1481,19 +1512,34 @@ def _write_stream(stream, arr, stop_aware: bool = True) -> bool:
         if stop_aware and _STOP.is_set():
             return False
         blk = arr[i: i + _AMP_BLOCK]
-        if _DUCK is not None:
-            blk = _DUCK.apply(blk)
-        blk, faded_out = _fade_block(blk) if (stop_aware and _FADE["total"]) else (blk, False)
-        _emit_amp(blk)
-        try:
-            stream.write(blk)
-        except Exception:
-            return False
-        _FADE["last_write"] = time.time()
-        if faded_out:
-            _STOP.set()                 # trailed off: now stop the line (the ramp itself plays out, no abort)
-            return False
         i += _AMP_BLOCK
+        while blk is not None and blk.size:
+            rest = None
+            if stop_aware and _HOLD is not None:
+                blk, rest = _HOLD.shape(blk)
+            if _DUCK is not None and blk.size:
+                blk = _DUCK.apply(blk)
+            blk, faded_out = _fade_block(blk) if (stop_aware and _FADE["total"]) else (blk, False)
+            if blk.size:
+                _emit_amp(blk)
+                if _PACER is not None:
+                    _PACER.before(blk.shape[0])
+                try:
+                    stream.write(blk)
+                except Exception:
+                    return False
+                if _PACER is not None:
+                    _PACER.after(blk.shape[0])
+                _FADE["last_write"] = time.time()
+            if faded_out:
+                _STOP.set()                 # trailed off: now stop the line (the ramp itself plays out, no abort)
+                return False
+            if rest is None:
+                break
+            set_amplitude(0.0, force=True)
+            if not _hold_wait():
+                return False
+            blk = rest                      # continue from the cursor (shape() ramps it back up)
     return True
 
 
@@ -1984,6 +2030,23 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, json.dumps(r), "application/json")
                 except ValueError:
                     self._send(400, "bad db/ttl")
+        elif self.path.startswith("/hold") or self.path == "/unhold":
+            if _HOLD is None:
+                self._send(501, "hold unavailable")
+            elif self.path == "/unhold":
+                self._send(200, json.dumps(_HOLD.release()), "application/json")
+            else:
+                from urllib.parse import parse_qs, urlparse
+                q = parse_qs(urlparse(self.path).query)
+                try:
+                    playing = time.time() - _FADE["last_write"] < 0.5
+                    r = _HOLD.set(float(q.get("ttl", ["4"])[0]), playing=playing)
+                    r["lead_ms"] = int(round((_PACER.lead() if _PACER is not None else 0.0) * 1000))
+                    r["pace_ahead_ms"] = int(PACE_AHEAD_MS)
+                    r["playing"] = playing
+                    self._send(200, json.dumps(r), "application/json")
+                except ValueError:
+                    self._send(400, "bad ttl")
         elif self.path == "/cold":
             _cold_unload()
             self._send(200, "cold")

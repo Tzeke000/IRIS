@@ -339,3 +339,121 @@ class MouthDucker:
         ramp = (self._g + (tgt - self._g) * frac).astype(np.float32)
         self._g = tgt if n >= self._ramp else float(ramp[-1])
         return (blk * (ramp if blk.ndim == 1 else ramp[:, None])).astype(np.float32)
+
+
+class MouthHold:
+    """Mouth-side resumable HOLD (11-15 voicefix, Zeke + Vale plan: "keep a playback cursor"). set() from
+    GET /hold: the writer ramps the line down over fade_ms and then WAITS with the rest of the block (and
+    the whole queued line) untouched; release() from GET /unhold continues from the exact next sample with
+    a short ramp up. A hold EXPIRES after ttl_s unless refreshed (the ears refresh it every ~1 s while he
+    talks) - the 10-08 lesson: a lost release must never leave me silent forever.
+
+    Writer contract (one writer thread):  out, rest = h.shape(blk)  -> write out; if rest is not None the
+    ramp reached silence: wait while h.waiting(), then feed rest back through shape()."""
+
+    def __init__(self, sr: int, fade_ms: float = 60.0, up_ms: float = 40.0, max_ttl_s: float = 10.0):
+        self.sr = int(sr)
+        self._fade = max(1, int(sr * fade_ms / 1000.0))
+        self._up = max(1, int(sr * up_ms / 1000.0))
+        self._max_ttl = float(max_ttl_s)
+        self.held = False
+        self._until = 0.0
+        self._g = 1.0
+        self.holds = 0
+        self.expired = 0
+
+    def set(self, ttl_s: float = 4.0, now: "float | None" = None, playing: bool = True) -> dict:
+        """playing=False (no audio flowing - between sentences): the next line starts silent, no ramp."""
+        now = time.monotonic() if now is None else now
+        if not self.held:
+            self.holds += 1
+            if not playing:
+                self._g = 0.0
+        self.held = True
+        self._until = now + max(0.2, min(self._max_ttl, float(ttl_s)))
+        return {"held": True, "ttl_s": round(self._until - now, 2)}
+
+    def release(self) -> dict:
+        was = self.held
+        self.held = False
+        return {"held": False, "was_held": was}
+
+    def active(self, now: "float | None" = None) -> bool:
+        now = time.monotonic() if now is None else now
+        if self.held and now >= self._until:
+            self.held = False
+            self.expired += 1
+        return self.held
+
+    def waiting(self, now: "float | None" = None) -> bool:
+        """The writer should keep waiting (held, ramp already at silence)."""
+        return self.active(now) and self._g <= 0.0
+
+    def shape(self, blk: np.ndarray, now: "float | None" = None):
+        """(block to write now, unplayed rest or None). rest is not None exactly when the ramp reached
+        silence inside this block; the rest's samples were NOT played (that is the cursor)."""
+        held = self.active(now)
+        n = blk.shape[0]
+        if held:
+            if self._g <= 0.0:
+                return blk[:0], blk                  # already silent: play nothing, keep it all
+            k = int(np.ceil(self._g * self._fade))   # samples left in the ramp from the current gain
+            m = min(n, k)
+            ramp = (self._g - np.arange(1, m + 1, dtype=np.float32) / self._fade).clip(0.0, 1.0)
+            out = blk[:m] * (ramp if blk.ndim == 1 else ramp[:, None])
+            self._g = float(ramp[-1]) if m else self._g
+            if self._g <= 1e-6:
+                self._g = 0.0
+                return out.astype(np.float32, copy=False), blk[m:]
+            return out.astype(np.float32, copy=False), None
+        if self._g >= 1.0:
+            return blk, None
+        ramp = (self._g + np.arange(1, n + 1, dtype=np.float32) / self._up).clip(0.0, 1.0)
+        self._g = float(ramp[-1])
+        return (blk * (ramp if blk.ndim == 1 else ramp[:, None])).astype(np.float32, copy=False), None
+
+
+class WritePacer:
+    """Keep the mouth at most ahead_s ahead of real time (11-15 voicefix). The mouth writes to the tower's
+    audio sink over TCP; without pacing it runs as far ahead as the socket buffers allow (measured in
+    scripts/duplex/sink_lag_bench.py), and every duck/hold/fade applied at the mouth is HEARD that much
+    later. before(n) sleeps if the audio already written would play more than ahead_s from now; after(n)
+    advances the play clock; reset() after a gap (hold, new line). ahead_s <= 0 = off."""
+
+    def __init__(self, sr: int, ahead_s: float, clock=None, sleep=None):
+        self.sr = int(sr)
+        self.ahead = float(ahead_s)
+        self._clock = clock or time.monotonic
+        self._sleep = sleep or time.sleep
+        self.due = None          # monotonic time the audio written so far finishes playing
+        self.slept = 0.0
+
+    def reset(self) -> None:
+        self.due = None
+
+    def lead(self) -> float:
+        """Seconds of written audio not yet played (estimate)."""
+        if self.due is None:
+            return 0.0
+        return max(0.0, self.due - self._clock())
+
+    def before(self, n: int) -> float:
+        if self.ahead <= 0:
+            return 0.0
+        now = self._clock()
+        if self.due is None or self.due < now:
+            self.due = now                       # underrun / first block: restart the clock
+        wait = (self.due - now) - self.ahead
+        if wait > 0:
+            self._sleep(wait)
+            self.slept += wait
+            return wait
+        return 0.0
+
+    def after(self, n: int) -> None:
+        if self.ahead <= 0:
+            return
+        now = self._clock()
+        if self.due is None or self.due < now:
+            self.due = now
+        self.due += n / float(self.sr)
