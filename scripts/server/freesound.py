@@ -121,12 +121,39 @@ def get(ids, out, tag=None):
     return got
 
 
+def auth_url():
+    """Make a fresh PKCE verifier + state, store them, return the authorize URL (open it on Zeke's desktop:
+    scripts/server/tower_open_url.sh "$(freesound.py auth-url)", or send it to him)."""
+    import base64, hashlib, secrets
+    e = env(); ver = secrets.token_urlsafe(48); st = secrets.token_urlsafe(16)
+    chal = base64.urlsafe_b64encode(hashlib.sha256(ver.encode()).digest()).rstrip(b"=").decode()
+    save_env({"FREESOUND_PKCE_VERIFIER": ver, "FREESOUND_STATE": st})
+    return API + "/oauth2/authorize/?" + urllib.parse.urlencode({"client_id": e["FREESOUND_CLIENT_ID"], "response_type": "code",
+            "code_challenge": chal, "code_challenge_method": "S256", "state": st})
+
+
+def auth_code(code):
+    """Exchange the code (with the stored PKCE verifier) for tokens; save them; return the logged-in username."""
+    e = env()
+    body = urllib.parse.urlencode({"client_id": e["FREESOUND_CLIENT_ID"], "client_secret": e["FREESOUND_CLIENT_SECRET"],
+            "grant_type": "authorization_code", "code": code.strip(), "code_verifier": e.get("FREESOUND_PKCE_VERIFIER", "")}).encode()
+    t = http(API + "/oauth2/access_token/", data=body)
+    save_env({"FREESOUND_ACCESS_TOKEN": t["access_token"], "FREESOUND_REFRESH_TOKEN": t.get("refresh_token", ""),
+              "FREESOUND_TOKEN_EXPIRES": str(int(time.time() + int(t.get("expires_in", 86400))))})
+    me = http(API + "/me/", headers={"Authorization": "Bearer " + t["access_token"]})
+    return "logged in as %s (refresh token saved)" % me.get("username")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["search", "get", "pick"]); ap.add_argument("args", nargs="+")
+    ap.add_argument("cmd", choices=["search", "get", "pick", "auth-url", "auth-code"]); ap.add_argument("args", nargs="*")
     ap.add_argument("--n", type=int, default=8); ap.add_argument("--max-dur", type=float, default=6.0)
     ap.add_argument("--cc0", action="store_true"); ap.add_argument("--out"); ap.add_argument("--tag")
     a = ap.parse_args()
+    if a.cmd == "auth-url":       # (11-16) re-login: PKCE S256 is REQUIRED (a plain link → "access has been denied"); no redirect_uri
+        print(auth_url()); return
+    if a.cmd == "auth-code":      # the code Zeke reads off Freesound's page after Authorize (single use, minutes)
+        assert a.args, "auth-code CODE"; print(auth_code(a.args[0])); return
     if a.cmd == "search":
         for r in search(" ".join(a.args), a.n, a.max_dur, a.cc0):
             print("%7d  %-45.45s %-6s %5.1fs  ★%.1f(%d) ↓%d  %s" % (r["id"], r["name"], "CC0" if "zero" in r["license"] else "CC-BY",
