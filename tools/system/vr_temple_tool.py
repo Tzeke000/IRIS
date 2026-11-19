@@ -54,6 +54,17 @@ Actions:
                                  bearing_deg (+ = my right, from my gaze), via air|intercom}); my ears =
                                  bot iris_hearing.gd → spool → scripts/vr/vr_hear.py (unit iris-vr-hear) → heard.jsonl.
                                  addressed = my name is in it; attending = that speaker said my name ≤ 90 s ago.
+  cast  [element=fire] [size=normal|mega|super_mega] target=<player> | at=[x,y,z] | dir=[x,y,z] [speed=12] [lead=true]
+                                 MY FIREBALL (fb8a, Zeke 11-19: a sparring partner) through the SAME server path a VR
+                                 firebender's throw takes (FireCasts.throw_ball): I charge the tier's real time (normal
+                                 1.5 s one hand, mega 3 s both hands, super mega 5.5 s), hand raised at them, then throw
+                                 at their CHEST (lead = where they'll be). Needs my power = fire (power pick=fire).
+  spar_start target=<player> [element=fire] [size=normal] [every_s=3] [lead=false] [stop_hp_frac=0.25]
+                                 a throw every every_s (≥ 1 s, ≥ what the hands can charge); STOPS on spar_stop, the
+                                 target leaving, my power changing, or their HP ≤ 25 % (practice, not a kill).
+  spar_stop | spar_status        stop / {sparring, spar{target, thrown, target_hp…}, last{why}, charging}
+  firebend move=parry | auto_parry=true|false [within_k=0.8]
+                                 a fire bend the VR way (the server re-checks the pose); auto_parry = parry what's thrown at me
 Coordinates: metres, temple centre = (0,0,0), +Y up, spawn ≈ (0,0,9) facing −Z.
 """
 from __future__ import annotations
@@ -525,6 +536,15 @@ ACTION_PARAMS: dict[str, tuple[str, ...]] = {
     "follow": ("name", "dist", "distance_m", "height", "look", "on"), "comm": ("to",), "intercom": ("to",),
     "carry": ("allow",), "pat": ("name",),
     "tp": ("name", "to"), "unstuck": (),   # batch3safety-1107: admin rescue (server-validated); lands with that deploy
+    # (fb8a_iriscast_1119, Zeke 11-19: "so I can practice parrying … when there's nobody else") MY CASTS — the human path
+    "cast": ("element", "size", "target", "at", "dir", "speed", "lead"),
+    "spar_start": ("target", "element", "size", "every_s", "lead", "stop_hp_frac"),
+    "spar_stop": (), "spar_status": (),
+    "firebend": ("move", "auto_parry", "within_k", "op"),
+}
+# tool actions that are ANOTHER body command + fixed keys (the params cross-check reads the routed command's keys)
+ACTION_ROUTES: dict[str, tuple[str, dict[str, Any]]] = {
+    "spar_start": ("spar", {"op": "start"}), "spar_stop": ("spar", {"op": "stop"}), "spar_status": ("spar", {"op": "status"}),
 }
 # a wrong key that has an obvious right one
 _PARAM_HINTS = {("look", "yaw"): "look takes at=[x,y,z] (a point to look at), not an angle",
@@ -532,7 +552,10 @@ _PARAM_HINTS = {("look", "yaw"): "look takes at=[x,y,z] (a point to look at), no
                 ("look", "dir"): "look takes at=[x,y,z] (a point to look at)",
                 ("move", "at"): "move takes to=[x,y,z]", ("hand", "at"): "hand takes to=[x,y,z]",
                 ("follow", "who"): "follow takes name=<player>", ("follow", "player"): "follow takes name=<player>",
-                ("speak", "say"): "speak takes text=\"…\"", ("color", "color"): "color takes hex=\"#rrggbb\""}
+                ("speak", "say"): "speak takes text=\"…\"", ("color", "color"): "color takes hex=\"#rrggbb\"",
+                ("cast", "name"): "cast takes target=<player>", ("spar_start", "name"): "spar_start takes target=<player>",
+                ("cast", "tier"): "cast takes size=normal|mega|super_mega", ("spar_start", "tier"): "spar_start takes size=normal|mega|super_mega",
+                ("spar_start", "every"): "spar_start takes every_s=<seconds>", ("spar_start", "period"): "spar_start takes every_s=<seconds>"}
 
 
 # tool-side spellings the tool rewrites before sending (the body never sees them)
@@ -629,7 +652,12 @@ def _vr_temple(params: dict[str, Any], g: dict[str, Any]) -> dict[str, Any]:
             p.pop("distance_m", None)
             if d is not None:
                 p["dist"] = d
-        req = {"cmd": action, **p}
+        if action == "cast" and not any(k in p for k in ("target", "at", "dir")):
+            return {"ok": False, "error": "cast needs target=<player> (aims at their chest), at=[x,y,z] or dir=[x,y,z]"}
+        if action == "spar_start" and not str(p.get("target", "")).strip():
+            return {"ok": False, "error": "spar_start needs target=<player>"}
+        cmd, fixed = ACTION_ROUTES.get(action, (action, {}))
+        req = {"cmd": cmd, **p, **fixed}
         out = _send(req)
         if note and isinstance(out, dict):
             out.setdefault("clamped", note)
@@ -687,7 +715,15 @@ register_tool(
     "(hitscan, no drop) that spreads + fades and is gone past 69 m (energy_at_hit 0.82 at 10 m); each shot +5.7 % HEAT — spamming "
     "overheats on the 18th shot ⇒ locked 10 s venting; ≤2.5 shots/s never overheats; every reply carries heat{heat_pct, overheated, "
     "shots_before_overheat|vent_s_left, ready_in_s} — pace yourself; everyone sees the gauge + steam) | "
-    "power [pick=web|''] (superpowers: mine + who has what) | "
+    "power [pick=web|fire|''] (superpowers: mine + who has what; the SERVER decides if I may) | "
+    "cast [element=fire] [size=normal|mega|super_mega] target=<player>|at=[x,y,z]|dir=[x,y,z] [speed=8–24] [lead=true] "
+    "(MY FIREBALL, the HUMAN path: I CHARGE the real time — normal 1.5 s one hand, mega 3 s both hands, super mega 5.5 s — "
+    "with my hand raised at them, then throw at their CHEST; same server checks/parry/catch/damage 3/6/10 HP + burn as a "
+    "person's; my power must be fire: power pick=fire; water/earth = 8B) | "
+    "spar_start target=<player> [element=fire] [size=normal] [every_s=3 — floor 1 s, never faster than the hands charge] "
+    "[lead=false] [stop_hp_frac=0.25 — never lower] (SPARRING: a throw every every_s; stops on spar_stop, if they leave, or "
+    "their HP ≤ 25 %) | spar_stop | spar_status | firebend move=parry | auto_parry=true|false [within_k=0.8] "
+    "(a fire BEND the VR way: the pose goes to the server's recogniser; auto_parry = I parry fireballs coming at me) | "
     "follow name=<player> [dist=3|distance_m=3 — ANY gap 1–30 m, e.g. 1, 3.2, 5; clamped + said so outside it] [height] [look] (FOLLOW MODE: shortest way to them, out of sight too, thruster ≤24 m/s, steers "
     "round walls; stuck ⇒ teleports beside them; teleports WITH them; on=false stops; no name = status) | comm to=[names]|all|none (who hears me in-ear when out of earshot; default all) | "
     "carry allow=[names]|all|none (who may pick me up; default Zeke) | pat name=<person> (head pat) | move speed=N (thruster ≤9 m/s; any height) | "

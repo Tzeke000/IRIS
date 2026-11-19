@@ -111,8 +111,15 @@ GAME = Path(os.environ.get("VR_PROJECT", "/data/projects/vr_iris/project")) / "s
 def test_table_matches_the_game_handler():
     keys = _game_keys(GAME.read_text())
     tool_only = {"status", "join", "leave", "speak", "heard"}
+    routes = getattr(vt, "ACTION_ROUTES", {})                # (fb8a_iriscast_1119) spar_start → spar op=start …
     for action, accepted in vt.ACTION_PARAMS.items():
         if action in tool_only:
+            continue
+        if action in routes:
+            cmd, fixed = routes[action]
+            assert cmd in keys, f"{action} routes to {cmd}, not a command my body knows"
+            assert set(accepted) <= keys[cmd], f"{action}: the tool accepts {sorted(set(accepted) - keys[cmd])} the body ignores"
+            assert set(fixed) <= keys[cmd], f"{action}: the route sets {sorted(set(fixed) - keys[cmd])} the body ignores"
             continue
         assert action in keys, f"{action} is not a command my body knows"
         if action == "gun":                             # (gun reads its keys in _gun_cmd/_gun_aim/_gun_target_point)
