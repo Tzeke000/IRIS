@@ -15,6 +15,7 @@ systemctl --user is-active -q "iris-$NAME" && { echo "iris-$NAME is already runn
 # `VR_PROJECT=<wt> bgjob.sh …` would have tested MAIN, not the worktree. Pass the harness knobs through (and say so).
 ENVARGS=()
 while IFS='=' read -r k _; do
+  case "$k" in VR_SUITE_OWNER|VR_IN_LANE|VR_LANE|VR_FGLOG|VR_BG|VR_LOG|VR_QUIET_HELD) continue;; esac   # vr.sh's INTERNAL state (test_opsguard's unset list) — never leak a caller's
   case "$k" in VR_*|RB_*|TL_*|CLIENTSMOKE_*|GATE_*|REGRESS_*|LIVE_*|ZFIGHT_*|MP_*|XR_*) ENVARGS+=(--setenv="$k=${!k}");; esac
 done < <(env)
 [ ${#ENVARGS[@]} -gt 0 ] && echo "env → job: ${ENVARGS[*]//--setenv=/}"
