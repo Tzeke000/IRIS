@@ -11,7 +11,14 @@ NAME=${1:?NAME}; shift
 IRIS=/home/iris/IRIS; OUT=$IRIS/scratch/jobs/$NAME.out; mkdir -p "$IRIS/scratch/jobs"
 if [ "${1:-}" = "--" ]; then shift; CMD=("$@"); else S=$(readlink -f "$1"); shift; [ -f "$S" ] || { echo "no such script: $S"; exit 2; }; CMD=(bash "$S" "$@"); fi
 systemctl --user is-active -q "iris-$NAME" && { echo "iris-$NAME is already running"; exit 1; }
-systemd-run --user --unit="iris-$NAME" --collect --working-directory="$PWD" \
+# (11-19) systemd-run does NOT inherit the caller's env: `RB_TAGS=… RB_ATTR=1 bgjob.sh …` ran a plain 27-min renderbudget and
+# `VR_PROJECT=<wt> bgjob.sh …` would have tested MAIN, not the worktree. Pass the harness knobs through (and say so).
+ENVARGS=()
+while IFS='=' read -r k _; do
+  case "$k" in VR_*|RB_*|TL_*|CLIENTSMOKE_*|GATE_*|REGRESS_*|LIVE_*|ZFIGHT_*|MP_*|XR_*) ENVARGS+=(--setenv="$k=${!k}");; esac
+done < <(env)
+[ ${#ENVARGS[@]} -gt 0 ] && echo "env → job: ${ENVARGS[*]//--setenv=/}"
+systemd-run --user --unit="iris-$NAME" --collect --working-directory="$PWD" "${ENVARGS[@]}" \
   bash "$IRIS/scripts/server/job_notify.sh" "$NAME" "$OUT" -- "${CMD[@]}" >/dev/null 2>&1
 sleep 2
 if systemctl --user is-active -q "iris-$NAME"; then echo "started iris-$NAME · out $OUT"
