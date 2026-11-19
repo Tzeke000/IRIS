@@ -118,11 +118,22 @@ def main():
     targets += [(p, "json") for p in _walk(R / "state", (".json",))]
     targets += [(p, "md") for p in _walk(MEM, (".md",))]
     targets += [(p, "md") for p in _walk(R / "profiles", (".md",))]
-    for p, kind in targets:
-        try:
+    # (11-19) a file written < FRESH_S ago was skipped SILENTLY: `--fix-nul` on health/history.jsonl (appended every minute) printed
+    # "0 damaged" and fixed nothing, and I told Zeke it was clean. Skips are now counted + named, and --fix-nul retries them once.
+    skipped = []
+    retry = list(targets)
+    for attempt in (0, 1):
+        if attempt == 1:
+            if not (fix and retry): break          # report-only: the fresh ones stay listed as SKIPPED
+            time.sleep(FRESH_S + 0.5); now = time.time()
+        pending, retry = retry, []
+        for p, kind in pending:
+          try:
             st = p.stat()
-            if now - st.st_mtime < FRESH_S or st.st_size > MAX_BYTES:
+            if st.st_size > MAX_BYTES:
                 continue
+            if now - st.st_mtime < FRESH_S:
+                retry.append((p, kind)); continue
             n_files += 1
             if kind == "jsonl":
                 bad, fixed = check_jsonl(p, fix)
@@ -131,21 +142,23 @@ def main():
                 bad = check_json(p)
             else:
                 bad = check_md(p)
-        except Exception as e:  # noqa: BLE001
+          except Exception as e:  # noqa: BLE001
             bad = [(0, f"unreadable ({type(e).__name__})")]
-        if bad:
+          if bad:
             findings.append({"path": str(p), "problems": [{"line": i, "what": w} for i, w in bad[:20]],
                              "n_problems": len(bad)})
+    skipped = [str(p) for p, _ in retry]
     rep = {"ts": time.time(), "iso": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "files_checked": n_files,
            "damaged_files": len(findings), "fixed_nul_lines": fixed_total,
-           "took_s": round(time.time() - t0, 2), "findings": findings}
+           "took_s": round(time.time() - t0, 2), "findings": findings, "skipped_fresh": skipped}
     OUT.parent.mkdir(parents=True, exist_ok=True)
     tmp = OUT.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(rep, indent=1))
     os.replace(tmp, OUT)
     mark = "✓" if not findings else "⚠"
     print(f"{mark} integrity: {n_files} files checked in {rep['took_s']} s, {len(findings)} damaged"
-          + (f", {fixed_total} NUL line(s) stripped" if fixed_total else ""))
+          + (f", {fixed_total} NUL line(s) stripped" if fixed_total else "")
+          + (f" · {len(skipped)} SKIPPED (written < {FRESH_S:.0f} s ago, not checked): " + ", ".join(Path(x).name for x in skipped[:5]) if skipped else ""))
     for f in findings[:15]:
         first = f["problems"][0]
         more = f" (+{f['n_problems'] - 1} more)" if f["n_problems"] > 1 else ""
