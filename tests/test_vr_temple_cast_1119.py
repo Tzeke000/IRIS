@@ -68,3 +68,20 @@ def test_wrong_keys_name_the_right_one(sent, action, bad, hint):
     p = {"action": action, bad: 1, "target": "Zeke"}
     r = vt._vr_temple(p, {})
     assert r["ok"] is False and hint in r.get("hint", "") and sent == []
+
+
+def test_spar_start_passes_the_smarter_aim_options(sent):
+    """(fb8a_spar2_1119, Zeke 11-19) seed / vary / follow / dist / speed reach the body's spar start untouched."""
+    r = vt._vr_temple({"action": "spar_start", "target": "Zeke", "seed": 7, "vary": False, "follow": True, "dist": 5.5, "speed": 14}, {})
+    assert r.get("ok") is not False
+    req = sent[-1]
+    assert req["cmd"] == "spar" and req["op"] == "start"
+    for k, v in {"seed": 7, "vary": False, "follow": True, "dist": 5.5, "speed": 14}.items():
+        assert req[k] == v
+
+
+def test_cast_vary_and_sight_reach_the_body(sent):
+    vt._vr_temple({"action": "cast", "target": "Zeke", "vary": True}, {})
+    assert sent[-1]["cmd"] == "cast" and sent[-1]["vary"] is True
+    vt._vr_temple({"action": "sight", "points": [[0, 1, 0]]}, {})
+    assert sent[-1]["cmd"] == "sight" and sent[-1]["points"] == [[0, 1, 0]]

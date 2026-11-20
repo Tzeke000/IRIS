@@ -54,14 +54,23 @@ Actions:
                                  bearing_deg (+ = my right, from my gaze), via air|intercom}); my ears =
                                  bot iris_hearing.gd → spool → scripts/vr/vr_hear.py (unit iris-vr-hear) → heard.jsonl.
                                  addressed = my name is in it; attending = that speaker said my name ≤ 90 s ago.
-  cast  [element=fire] [size=normal|mega|super_mega] target=<player> | at=[x,y,z] | dir=[x,y,z] [speed=12] [lead=true]
+  cast  [element=fire] [size=normal|mega|super_mega] target=<player> | at=[x,y,z] | dir=[x,y,z] [speed=12] [lead=true] [vary=false]
                                  MY FIREBALL (fb8a, Zeke 11-19: a sparring partner) through the SAME server path a VR
                                  firebender's throw takes (FireCasts.throw_ball): I charge the tier's real time (normal
                                  1.5 s one hand, mega 3 s both hands, super mega 5.5 s), hand raised at them, then throw
-                                 at their CHEST (lead = where they'll be). Needs my power = fire (power pick=fire).
-  spar_start target=<player> [element=fire] [size=normal] [every_s=3] [lead=false] [stop_hp_frac=0.25]
+                                 at their CHEST (lead = where they'll be: their TRACKED velocity + the exact intercept,
+                                 default ON since spar2 11-19). Only at someone my body can SEE (a wall ⇒ "can't see";
+                                 a held charge waits). vary=true = a varied throw (below). Needs power = fire.
+                                 Everyone SEES the ball forming in my hand(s) while I charge (spar2 11-19).
+  spar_start target=<player> [element=fire] [size=normal] [every_s=3] [lead=true] [stop_hp_frac=0.25]
+             [vary=true] [follow=true] [dist=6] [seed=N] [speed=12]
                                  a throw every every_s (≥ 1 s, ≥ what the hands can charge); STOPS on spar_stop, the
                                  target leaving, my power changing, or their HP ≤ 25 % (practice, not a kill).
+                                 (spar2, Zeke 11-19) vary = each throw a different speed (9–18, human 8–24), release
+                                 (overhand / side-arm / underhand / straight), aim point + small spread; seed = repeat a
+                                 spar exactly. follow = my body WALKS (≤ a jog, no teleport) to keep dist m + a clear line;
+                                 out of sight ⇒ no throw.
+  sight [points=[[x,y,z],…]]     read-only: which points / people my eye can SEE (walls block)
   spar_stop | spar_status        stop / {sparring, spar{target, thrown, target_hp…}, last{why}, charging}
   firebend move=parry | auto_parry=true|false [within_k=0.8]
                                  a fire bend the VR way (the server re-checks the pose); auto_parry = parry what's thrown at me
@@ -537,8 +546,9 @@ ACTION_PARAMS: dict[str, tuple[str, ...]] = {
     "carry": ("allow",), "pat": ("name",),
     "tp": ("name", "to"), "unstuck": (),   # batch3safety-1107: admin rescue (server-validated); lands with that deploy
     # (fb8a_iriscast_1119, Zeke 11-19: "so I can practice parrying … when there's nobody else") MY CASTS — the human path
-    "cast": ("element", "size", "target", "at", "dir", "speed", "lead"),
-    "spar_start": ("target", "element", "size", "every_s", "lead", "stop_hp_frac"),
+    "cast": ("element", "size", "target", "at", "dir", "speed", "lead", "vary"),
+    "spar_start": ("target", "element", "size", "every_s", "lead", "stop_hp_frac", "seed", "vary", "follow", "dist", "speed"),
+    "sight": ("points",),
     "spar_stop": (), "spar_status": (),
     "firebend": ("move", "auto_parry", "within_k", "op"),
 }
@@ -716,13 +726,15 @@ register_tool(
     "overheats on the 18th shot ⇒ locked 10 s venting; ≤2.5 shots/s never overheats; every reply carries heat{heat_pct, overheated, "
     "shots_before_overheat|vent_s_left, ready_in_s} — pace yourself; everyone sees the gauge + steam) | "
     "power [pick=web|fire|''] (superpowers: mine + who has what; the SERVER decides if I may) | "
-    "cast [element=fire] [size=normal|mega|super_mega] target=<player>|at=[x,y,z]|dir=[x,y,z] [speed=8–24] [lead=true] "
+    "cast [element=fire] [size=normal|mega|super_mega] target=<player>|at=[x,y,z]|dir=[x,y,z] [speed=8–24] [lead=true — default on] [vary=false] "
     "(MY FIREBALL, the HUMAN path: I CHARGE the real time — normal 1.5 s one hand, mega 3 s both hands, super mega 5.5 s — "
     "with my hand raised at them, then throw at their CHEST; same server checks/parry/catch/damage 3/6/10 HP + burn as a "
     "person's; my power must be fire: power pick=fire; water/earth = 8B) | "
     "spar_start target=<player> [element=fire] [size=normal] [every_s=3 — floor 1 s, never faster than the hands charge] "
-    "[lead=false] [stop_hp_frac=0.25 — never lower] (SPARRING: a throw every every_s; stops on spar_stop, if they leave, or "
-    "their HP ≤ 25 %) | spar_stop | spar_status | firebend move=parry | auto_parry=true|false [within_k=0.8] "
+    "[lead=true] [stop_hp_frac=0.25 — never lower] [vary=true] [follow=true] [dist=6] [seed=N] [speed] (SPARRING: a throw every "
+    "every_s, each varied (speed/release/aim, seeded), LEADING where they'll walk, ONLY when I can see them; my body walks to keep "
+    "dist m + a clear line; stops on spar_stop, if they leave, or their HP ≤ 25 %) | spar_stop | spar_status | sight [points] "
+    "(read-only: what my eye can see) | firebend move=parry | auto_parry=true|false [within_k=0.8] "
     "(a fire BEND the VR way: the pose goes to the server's recogniser; auto_parry = I parry fireballs coming at me) | "
     "follow name=<player> [dist=3|distance_m=3 — ANY gap 1–30 m, e.g. 1, 3.2, 5; clamped + said so outside it] [height] [look] (FOLLOW MODE: shortest way to them, out of sight too, thruster ≤24 m/s, steers "
     "round walls; stuck ⇒ teleports beside them; teleports WITH them; on=false stops; no name = status) | comm to=[names]|all|none (who hears me in-ear when out of earshot; default all) | "
