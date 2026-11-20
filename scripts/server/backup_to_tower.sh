@@ -106,8 +106,12 @@ copy "${EXCLUDES[@]}" "${LIST[@]}"
 if [ "$ENC" = 1 ]; then
   mkdir -p "$STAGE/remote"
   TH=$(grep -s '^TEMPLE_HOST=' "$HOME/.iris_private.env" | cut -d= -f2)
+  # LUMEN rename 11-07: the live dir after the rename deploy, old name before it.
+  # (11-20) This comment used to sit at the END of the ssh line below, before its '\' — a '\' inside a comment does NOT continue
+  # the line, so ssh's tar went to STDOUT (= the journal: the server key + every invite, nightly 11-08→11-20) and the backup
+  # silently lacked them ("NOT staged"). Guard: tests/test_shell_comment_continuation.py + scripts/precommit_shell_continuation.py.
   if [ -n "$TH" ] && timeout 60 ssh -o BatchMode=yes -o ConnectTimeout=8 -i "$HOME/.ssh/id_ed25519_temple" "root@$TH" \
-       'U=/srv/vrtemple/home/.local/share/godot/app_userdata; { cd "$U/LUMEN" 2>/dev/null || cd "$U/VR Iris"; } && tar -cf - server.cfg temple_server.key invites'   # LUMEN rename 11-07: the live dir after the rename deploy, old name before it \
+       'U=/srv/vrtemple/home/.local/share/godot/app_userdata; { cd "$U/LUMEN" 2>/dev/null || cd "$U/VR Iris"; } && tar -cf - server.cfg temple_server.key invites' \
        > "$STAGE/remote/temple_secrets.tar" 2>/dev/null && [ -s "$STAGE/remote/temple_secrets.tar" ]; then
     say "temple secrets staged ($(stat -c %s "$STAGE/remote/temple_secrets.tar") B)"
   else rm -f "$STAGE/remote/temple_secrets.tar"; say "WARNING: temple secrets NOT staged (CT unreachable?)"; fi

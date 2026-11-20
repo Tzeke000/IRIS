@@ -49,6 +49,9 @@ WEDGE_S = 180.0          # heartbeat older than this while the runtime is alive 
 STALE_ALERT_S = 600.0    # tell Zeke if there's been no heartbeat this long (any cause)
 REFIRE_S = 900.0
 ALERT_EVERY_S = 3600.0
+# (11-20, Zeke: "what happened to the watchdog") a FAILED nightly backup stays failed until the next night's run — an hourly
+# re-DM carries no new information (11-20: 4 identical DMs, cause = the tower OFF since the power cut). Per-key slower repeat.
+ALERT_EVERY_KEY_S = {"unit:iris-backup": 12 * 3600.0}
 BOOT_GRACE_S = 600.0     # the body takes minutes to come up after a boot/restart
 BACKUP_LOG = ROOT / "state" / "backup.log"
 BACKUP_STALE_S = 36 * 3600.0   # nightly at 03:40 (+ catch-up): a day and a half without "backup ok" = broken
@@ -152,6 +155,17 @@ def backup_problems(now: float) -> dict:
     return out
 
 
+def _fail_reason(unit: str) -> str:
+    """(11-20) the unit's own last 'FAILED:' line, so the DM says WHY (e.g. the backup can't reach the tower) — '' if none."""
+    try:
+        r = subprocess.run(["journalctl", "--user", "-u", unit, "-n", "40", "-o", "cat", "--no-pager"],
+                           capture_output=True, text=True, timeout=10)
+        why = [l for l in r.stdout.splitlines() if "FAILED:" in l]
+        return (" — " + why[-1].split("FAILED:", 1)[1].strip()[:140]) if why else ""
+    except Exception:
+        return ""
+
+
 def send_alerts(st: dict, problems: dict, now: float, scope=None) -> None:
     """DM new problems (one per key per ALERT_EVERY_S) + one 'recovered' DM; state saved after each DM so a
     run killed by TimeoutStartSec never repeats what it already sent. `scope` limits which keys may
@@ -161,7 +175,7 @@ def send_alerts(st: dict, problems: dict, now: float, scope=None) -> None:
     for key, why in problems.items():
         if n >= MAX_DMS_PER_RUN:
             break
-        if now - float(sent.get(key) or 0.0) > ALERT_EVERY_S:
+        if now - float(sent.get(key) or 0.0) > ALERT_EVERY_KEY_S.get(key, ALERT_EVERY_S):
             n += 1
             if dm(f"⚠️ Iris server watchdog: {why}. (automatic message — I may not be able to answer)"):
                 sent[key] = now
@@ -356,7 +370,7 @@ def main() -> int:
         except subprocess.TimeoutExpired:
             continue
         if r.stdout.strip() == "failed":
-            problems[f"unit:{u}"] = f"service {u} has failed"
+            problems[f"unit:{u}"] = f"service {u} has failed" + _fail_reason(u)
     # 10-29 (code review): "running" is not "working". A mouth that has been up past its ~3 min warm-up but
     # still answers /health=503 (or nothing), or ears whose daemon port never opened, are dead while
     # systemd says active - and Restart=always loops never reach "failed". Probe the function.
