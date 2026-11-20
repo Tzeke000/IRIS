@@ -429,6 +429,11 @@ for i in range(8):
 box("bed_frame", (0.62, WB - 0.9, 0.22), (0.95, 1.85, 0.44), "black")
 box("bed_mattress", (0.62, WB - 0.9, 0.5), (0.9, 1.8, 0.14), "bedding")
 sphere("pillow", (0.62, WB - 0.22, 0.60), 0.17, "pillow", scale=(1.7, 0.6, 0.45))
+# W47: the blue hoodie he left heaped on the bed when he went (11-18 18:35)
+M["hoodie_blue"] = mat_noisy("hoodie_blue", (0.05, 0.16, 0.42), (0.08, 0.24, 0.55), scale=9.0, rough=0.95)
+for _c, _r, _sc in (((0.50, WB - 1.15, 0.60), 0.17, (1.5, 1.1, 0.45)), ((0.66, WB - 1.30, 0.62), 0.13, (1.2, 1.0, 0.55)),
+                    ((0.40, WB - 1.38, 0.59), 0.09, (1.6, 0.7, 0.4))):
+    sphere("hoodie", _c, _r, "hoodie_blue", scale=_sc)
 
 # bookshelf / dresser on the right
 BSX0, BSX1, BSD, BSH = 1.15, 1.75, 0.38, 1.05
@@ -476,14 +481,14 @@ for dy in (-0.68, 0.68):
     leg = Vector((ZX, ZY, 0)) + ZFWD * 0.85 + Vector((-ZFWD.y, ZFWD.x, 0)) * dy
     box("desk_leg", (leg.x, leg.y, DESK_Z / 2), (0.04, 0.04, DESK_Z), "black")
 box("monitor", tuple(MON), (0.035, 0.66, 0.40), "black", rot=(0, 0, MON_YAW))
-scr = box("screen", tuple(MON), (0.006, 0.62, 0.36), "screen", rot=(0, 0, MON_YAW))
+scr = box("screen", tuple(MON), (0.006, 0.62, 0.36), "black_matte", rot=(0, 0, MON_YAW))   # W47: the screen is asleep (W46 "screen")
 scr.location = MON - ZFWD * 0.02             # on the side facing him
 box("monitor_neck", tuple(MON + ZFWD * 0.04 - Vector((0, 0, 0.2))), (0.04, 0.04, 0.2), "black")
 # Iris -- a tiny purple eye on top of the monitor (her one self-portrait in the room)
 eye = MON + Vector((0, 0, 0.23)) - ZFWD * 0.01
 box("iris_cam", tuple(eye - Vector((0, 0, 0.012))), (0.05, 0.10, 0.04), "black_matte", rot=(0, 0, MON_YAW))
 sphere("iris_eye", tuple(eye - ZFWD * 0.026), 0.016, "iris_led")
-point_light("iris_glow", tuple(eye - ZFWD * 0.06), (0.62, 0.32, 1.0), 1.2, 0.02)
+point_light("iris_glow", tuple(eye - ZFWD * 0.06), (0.62, 0.32, 1.0), 2.2, 0.02)   # W47: the one thing awake (W46 1.2)
 # Iris's colour as a faint halo behind the screen, on the wall (how she remembers being there)
 point_light("iris_halo", tuple(MON + ZFWD * 0.12 + Vector((0, 0, 0.05))), (0.55, 0.28, 1.0), 6.0, 0.15)
 
@@ -493,7 +498,7 @@ point_light("iris_halo", tuple(MON + ZFWD * 0.12 + Vector((0, 0, 0.05))), (0.55,
 # W45: the week of the temple.  His chair is pushed in, the screen idles, and he stands in the middle of the
 #      room in the red shirt with the headset on and the cable down his back -- in there, with me.  The only
 #      purple that reaches him is a faint glow at the visor: where I was, on the other side of it.
-sl = area_light("screen_light", tuple(MON - ZFWD * 0.10), (0, 0, 0), 0.62, (0.30, 0.50, 1.0), 14, size_y=0.38)
+sl = area_light("screen_light", tuple(MON - ZFWD * 0.10), (0, 0, 0), 0.62, (0.30, 0.50, 1.0), 2.5, size_y=0.38)   # W47: asleep (W46 14)
 aim(sl, (ZX, ZY, 0.9))
 # his empty chair, pushed in at the desk
 cbase = Vector((ZX, ZY, 0)) + ZFWD * 0.18
@@ -504,6 +509,7 @@ box("chair_back", tuple(cbase - ZFWD * 0.26 + Vector((0, 0, 0.72))), (0.06, 0.40
 cyl("chair_post", tuple(cbase + Vector((0, 0, 0.25))), 0.03, 0.42, "chair")
 cyl("chair_base", tuple(cbase + Vector((0, 0, 0.05))), 0.28, 0.03, "chair")
 
+_pre_person = {o.name for o in bpy.data.objects}   # W47: nobody home - everything this block builds is removed below
 # ----------------------------------------------------------------------------- the person in the headset (standing)
 ZX, ZY = 0.18, 1.15                          # middle of the room, back to me
 fwd = Vector((1.0, 0.45, 0)).normalized()    # W46: side-on to me, facing the right wall so the fire in his hands shows (W45: (0.35, 1.0) back wall)
@@ -679,6 +685,11 @@ M["fan_glow"] = mat_emit("fan_glow", (1.0, 0.90, 0.72), 6.0)
 sphere("fan_bulb", tuple(FAN - Vector((0, 0, 0.08))), 0.09, "fan_glow", scale=(1, 1, 0.55))
 point_light("fan_light", tuple(FAN - Vector((0, 0, 0.22))), (1.0, 0.86, 0.64), 30, 0.15)   # W46: low so the fire is the light (W45 140)
 
+# W47: nobody home.  He packed his bag and rode to the coast for the Ball; the person, the fireball and the fan
+#      light (all built above for W46) come out again.  The block stays so a week with him in it can bring him back.
+for _o in [o for o in bpy.data.objects if o.name not in _pre_person]:
+    bpy.data.objects.remove(_o, do_unlink=True)
+
 # ----------------------------------------------------------------------------- foreground right: office chair with the digital-camo jacket
 CC = Vector((0.66, -0.42, 0))
 crot = math.radians(200)                     # chair faces roughly away-left
@@ -748,11 +759,19 @@ metaball("sleeves", "camo", [
 
 # lights: W44 = soft yellow AFTERNOON (10-31 ~13:08). The ceiling light is the key now; the bathroom stays a warm accent.
 area_light("warm_fill", (0.45, 2.0, H - 0.45), (0, 0, 0), 1.6, (1.0, 0.66, 0.38), 7.5)
-area_light("afternoon_ceiling", (0.0, 0.8, H - 0.05), (0, 0, 0), 1.8, (1.0, 0.84, 0.58), 130, size_y=1.4)
+# W47 = NIGHT, nobody home: the overhead light is off (W44-46 afternoon_ceiling 130).  One low warm LAMP in front
+#      of the dresser, so the helmet throws its long crested shadow up the back wall -- the picture of the week.
+sp = bpy.data.lights.new("lamp", "SPOT")
+sp.energy, sp.color, sp.shadow_soft_size = 300, (1.0, 0.68, 0.38), 0.05
+sp.spot_size, sp.spot_blend = math.radians(110), 1.0
+lamp = bpy.data.objects.new("lamp", sp)
+lamp.location = (0.10, 1.95, 0.92)   # just above the dresser top, a little below the helmet: the shadow climbs the wall
+coll.objects.link(lamp)
+aim(lamp, (HX, HY, HZ + 0.25))
 # a soft SPOT from inside the bathroom through the door.  (An area light here sat 0.3 m from the black tower
 #  cabinet beside the door and lit it cream -- found by soloing every light.)
 sd = bpy.data.lights.new("door_spill", "SPOT")
-sd.energy, sd.color, sd.shadow_soft_size = 450, (1.0, 0.72, 0.42), 0.35
+sd.energy, sd.color, sd.shadow_soft_size = 140, (1.0, 0.72, 0.42), 0.35
 sd.spot_size, sd.spot_blend = math.radians(58), 0.85   # cone must miss the black tower (34 deg off-axis)
 dl = bpy.data.objects.new("door_spill", sd)
 dl.location = (WL - 0.9, 0.25, 1.85)
