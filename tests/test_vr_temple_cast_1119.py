@@ -85,3 +85,12 @@ def test_cast_vary_and_sight_reach_the_body(sent):
     assert sent[-1]["cmd"] == "cast" and sent[-1]["vary"] is True
     vt._vr_temple({"action": "sight", "points": [[0, 1, 0]]}, {})
     assert sent[-1]["cmd"] == "sight" and sent[-1]["points"] == [[0, 1, 0]]
+
+
+def test_cast_water_reaches_the_body(sent):
+    """(8B fb8b-water-1120, Zeke 11-19: water balls) element=water passes through to the body's cast untouched."""
+    r = vt._vr_temple({"action": "cast", "element": "water", "target": "Zeke", "size": "mega"}, {})
+    assert r.get("ok") is not False
+    assert sent[-1] == {"cmd": "cast", "element": "water", "target": "Zeke", "size": "mega"}
+    vt._vr_temple({"action": "spar_start", "target": "Zeke", "element": "water", "every_s": 3}, {})
+    assert sent[-1]["cmd"] == "spar" and sent[-1]["element"] == "water"
