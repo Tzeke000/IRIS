@@ -94,3 +94,12 @@ def test_cast_water_reaches_the_body(sent):
     assert sent[-1] == {"cmd": "cast", "element": "water", "target": "Zeke", "size": "mega"}
     vt._vr_temple({"action": "spar_start", "target": "Zeke", "element": "water", "every_s": 3}, {})
     assert sent[-1]["cmd"] == "spar" and sent[-1]["element"] == "water"
+
+
+def test_cast_earth_reaches_the_body(sent):
+    """(8B int8b-1120, Zeke 11-19: round earth boulders) element=earth passes through to the body's cast untouched."""
+    r = vt._vr_temple({"action": "cast", "element": "earth", "target": "Zeke"}, {})
+    assert r.get("ok") is not False
+    assert sent[-1] == {"cmd": "cast", "element": "earth", "target": "Zeke"}
+    vt._vr_temple({"action": "spar_start", "target": "Zeke", "element": "earth", "every_s": 4}, {})
+    assert sent[-1]["cmd"] == "spar" and sent[-1]["element"] == "earth"
