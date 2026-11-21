@@ -86,6 +86,66 @@ LIVE_CADENCE_S = 0.5  # 10-29 live words: min seconds between display partial de
 LIVE_KEEP_S = 120.0   # drop a speaker's live entry from the file this long after it went final
 
 
+# ── EARS ALERT (ears8c-1121) ──────────────────────────────────────────────────────────────────────────────────────────
+# 11-21 08:16 → 08:42+: Zeke talked in the temple for 25+ minutes after a link drop and NOTHING reached this spool - and
+# nothing told me. The bot (iris_hearing.gd) writes <spool>/ears_status.state every 10 s: online?, ears on?, every connected
+# player + when their last voice packet ARRIVED. ears_verdict() turns "someone is present but no audio frames from anyone
+# for > EARS_ALERT_S" (or "my ears are off while people are here") into state/vr_temple/ears_alert.json (next to --out), so
+# I notice and can ask (Iris wires the DM). ⚠ A quiet player is ALSO "no audio" - the alert means CHECK, not "broken".
+EARS_STATUS_FILE = "ears_status.state"
+EARS_ALERT_S = 180.0              # present + no audio frames this long ⇒ alert
+EARS_STATUS_STALE_S = 60.0        # a status older than this = the bot isn't writing one (down / an older build)
+EARS_CHECK_S = 5.0                # how often run() re-reads the status
+EARS_REFRESH_S = 60.0             # the alert file is rewritten at least this often (its "checked" stays fresh)
+
+
+def ears_verdict(status: dict | None, now: float, last_line_t: float = 0.0, alert_s: float = EARS_ALERT_S) -> dict:
+    """Pure: the bot's ears status (or None) → {alert, state, why, players[{name, silent_s, last_pkt, muted}], quiet_s}.
+    state: no_status | offline | alone | ears_off | ok | deaf. Per player, silence counts from their LAST packet, or from
+    when they arrived if none yet; the alert needs EVERY present player silent past alert_s (one person talking = ears work)."""
+    out: dict = {"alert": False, "checked": now, "players": [], "quiet_s": None, "alert_s": alert_s}
+    if not isinstance(status, dict):
+        return dict(out, state="no_status", why="the bot writes no ears status (down, or an older build)")
+    try:
+        st_t = float(status.get("t", 0.0))
+    except (TypeError, ValueError):
+        st_t = 0.0
+    out["status_t"] = st_t
+    if now - st_t > EARS_STATUS_STALE_S:
+        return dict(out, state="no_status", why="the bot's ears status is %.0f s old" % (now - st_t))
+    if status.get("online") is not True:
+        return dict(out, state="offline", why="my bot is not connected to the temple")
+    rows = []
+    for p in status.get("players") or []:
+        if not isinstance(p, dict):
+            continue
+        try:
+            since = float(p.get("since") or now)
+            lp = float(p["last_pkt"]) if p.get("last_pkt") is not None else None
+        except (TypeError, ValueError):
+            continue
+        ref = max(lp or 0.0, since)
+        rows.append({"name": str(p.get("name", "?"))[:40], "silent_s": round(max(0.0, now - ref), 1),
+                     "last_pkt": lp, "muted": bool(p.get("muted")) or bool(p.get("blocked"))})
+    out["players"] = rows
+    if not rows:
+        return dict(out, state="alone", why="nobody else is in the temple")
+    if status.get("enabled") is not True:
+        return dict(out, alert=True, state="ears_off", why="people are here but my ears are switched off in the bot")
+    quiet = min(r["silent_s"] for r in rows)
+    if last_line_t > 0.0:                          # a line landed in my spool more recently (belt and braces)
+        quiet = min(quiet, round(max(0.0, now - last_line_t), 1))
+    out["quiet_s"] = quiet
+    if quiet > alert_s:
+        names = ", ".join(r["name"] for r in rows)
+        never = [r["name"] for r in rows if r["last_pkt"] is None]
+        why = "%s present, no audio frames from anyone for %d min" % (names, int(quiet // 60))
+        if never:
+            why += " (never any from %s since they arrived)" % ", ".join(never)
+        return dict(out, alert=True, state="deaf", why=why + " - deaf ears, or just quiet?")
+    return dict(out, state="ok", why="audio arrived %.0f s ago" % quiet)
+
+
 # ── VR turn-taking (2026-10-31, default OFF; same switches as tools/system/vr_temple_tool.py vr_cfg) ──────
 # scratch/voice_control.json {"vr_turntaking": true} / {"vr_backchannel": true} (hot) or IRIS_VR_TURNTAKING /
 # IRIS_VR_BACKCHANNEL = 1|0 (forces). Read live each time - flipping them needs no restart of this service.
@@ -569,6 +629,7 @@ class Ears:
         self.out.parent.mkdir(parents=True, exist_ok=True)
         self.spool.mkdir(parents=True, exist_ok=True)
         self.bc = VRBackchannel()
+        self.alert_path = Path(a.ears_alert) if getattr(a, "ears_alert", "") else self.out.parent / "ears_alert.json"
         self.attn: dict[str, float] = {}           # speaker → attending until (wall clock)
         self._wt = None
         try:
@@ -823,10 +884,42 @@ class Ears:
         except Exception as e:  # noqa: BLE001
             log("live partial failed: %r" % (e,))
 
+    def ears_watch(self, now: float | None = None) -> dict:
+        """ears8c-1121: read the bot's ears status, write ears_alert.json on a change (or every EARS_REFRESH_S)."""
+        now = time.time() if now is None else now
+        try:
+            status = json.loads((self.spool / EARS_STATUS_FILE).read_text())
+        except Exception:  # noqa: BLE001  absent / half-written / not JSON = no status
+            status = None
+        v = ears_verdict(status, now, getattr(self, "last_line_t", 0.0))
+        prev = getattr(self, "_ears_prev", None)
+        key = (v["alert"], v["state"])
+        if prev is None or key != prev[0] or now - prev[1] >= EARS_REFRESH_S:
+            if prev is not None and v["alert"] != prev[0][0]:
+                log("EARS %s: %s" % ("ALERT" if v["alert"] else "ok again", v["why"]))
+            if v["alert"]:
+                v["since"] = (prev[2] if prev and prev[0][0] else now) if v["state"] != "deaf" else now - float(v["quiet_s"] or 0.0)
+            ap = getattr(self, "alert_path", None) or self.out.parent / "ears_alert.json"
+            try:
+                tmp = ap.with_suffix(".tmp")
+                tmp.write_text(json.dumps(v))
+                tmp.replace(ap)
+            except OSError as e:
+                log("ears alert write failed: %r" % (e,))
+            self._ears_prev = (key, now, v.get("since", now))
+        return v
+
     def run(self, once: bool, poll: float) -> int:
         n = 0
         self.buf: dict[str, dict] = {}
+        ears_next = 0.0
         while True:
+            if time.time() >= ears_next:
+                ears_next = time.time() + EARS_CHECK_S
+                try:
+                    self.ears_watch()
+                except Exception as e:  # noqa: BLE001  the watch must never cost me my ears
+                    log("ears watch error: %r" % (e,))
             self.relay_gestures()
             items = self.pending()
             landed: set[str] = set()
@@ -837,6 +930,7 @@ class Ears:
                 if not got:
                     continue
                 meta, x = got
+                self.last_line_t = time.time()
                 who = str(meta.get("speaker", "?"))
                 t0 = float(meta.get("t_start", time.time()))
                 t1 = float(meta.get("t_end", t0 + x.size / 16000.0))
@@ -954,6 +1048,7 @@ def main() -> int:
     ap.add_argument("--poll", type=float, default=0.25)
     ap.add_argument("--once", action="store_true", help="process what's in the spool, then exit (tests)")
     ap.add_argument("--no-live", action="store_true", help="don't publish display partials (live_partial.json)")
+    ap.add_argument("--ears-alert", default="", help="where the ears alert goes (default: ears_alert.json next to --out)")
     a = ap.parse_args()
     if not _spool_is_safe(a.spool):
         return 2
