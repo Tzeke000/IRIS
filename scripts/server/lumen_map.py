@@ -23,7 +23,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 VR = Path(os.environ.get("LUMEN_VR_ROOT", "/data/projects/vr_iris"))
@@ -69,6 +69,18 @@ def deployed():
     if not stamp.is_file():
         return d or None
     t = datetime.fromtimestamp(stamp.stat().st_mtime)
+    # (stampguard-1121) build_version.txt is git-ignored and TESTS rewrite it (unit/version_unit V2/V3 "put back" the same
+    # text, which bumps the mtime). 11-21 17:25 that made the deployed commit = main HEAD, so the 8C ship triage lost its live
+    # baseline and called 3 pre-existing reds NEW. An export always comes BEFORE its publish ⇒ a stamp newer than the last
+    # publish was touched by something else: use the publish time instead.
+    if d.get("utc"):
+        try:
+            pub = datetime.strptime(d["utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+            if t > pub:
+                d["stamp_note"] = f"stamp mtime {t:%Y-%m-%d %H:%M:%S} is AFTER the publish (touched since) — using the publish time"
+                t = pub
+        except ValueError:
+            pass
     d["built"] = t.strftime("%Y-%m-%d %H:%M:%S")
     d["commits"] = {}
     for name, repo in REPOS.items():
