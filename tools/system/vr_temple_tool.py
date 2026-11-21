@@ -54,7 +54,7 @@ Actions:
                                  bearing_deg (+ = my right, from my gaze), via air|intercom}); my ears =
                                  bot iris_hearing.gd → spool → scripts/vr/vr_hear.py (unit iris-vr-hear) → heard.jsonl.
                                  addressed = my name is in it; attending = that speaker said my name ≤ 90 s ago.
-  cast  [element=fire] [size=normal|mega|super_mega] target=<player> | at=[x,y,z] | dir=[x,y,z] [speed=12] [lead=true] [vary=false]
+  cast  [element=fire|water|earth] [size=normal|mega|super_mega] target=<player> | at=[x,y,z] | dir=[x,y,z] [speed=12] [lead=true] [vary=false]
                                  MY FIREBALL (fb8a, Zeke 11-19: a sparring partner) through the SAME server path a VR
                                  firebender's throw takes (FireCasts.throw_ball): I charge the tier's real time (normal
                                  1.5 s one hand, mega 3 s both hands, super mega 5.5 s), hand raised at them, then throw
@@ -62,6 +62,16 @@ Actions:
                                  default ON since spar2 11-19). Only at someone my body can SEE (a wall ⇒ "can't see";
                                  a held charge waits). vary=true = a varied throw (below). Needs power = fire.
                                  Everyone SEES the ball forming in my hand(s) while I charge (spar2 11-19).
+                                 element=water (8B, fb8b-water-1120): MY WATER BALL, the human water path — my pool fills
+                                 through palm-up MAKE (server-paced), my fist shows it ≥ 0.8 s, then a PUNCH SHOT (1 u,
+                                 6–24 m/s, it ARCS: I aim above them) — size=mega = a HOLE PUNCH of my whole 10 u pool
+                                 (5 HP). No super mega for water. Needs power = water. Players can BACKWASH / parry /
+                                 hold it exactly like a person's.
+                                 element=earth (8B, int8b-1120): MY ROUND BOULDER, the human earth path — base stance
+                                 (0.8 s, the telegraph) → bow-draw = the server spawns a BALL rock in front of me → 0.5 s
+                                 later my STRAIGHT sends it at them (~12 m/s; the server re-checks my poses with earth's
+                                 recogniser, like anyone's). One size (no mega). Needs power = earth. Players PARRY /
+                                 HOLD / straight it exactly like a person's.
   spar_start target=<player> [element=fire] [size=normal] [every_s=3] [lead=true] [stop_hp_frac=0.25]
              [vary=true] [follow=true] [dist=6] [seed=N] [speed=12]
                                  a throw every every_s (≥ 1 s, ≥ what the hands can charge); STOPS on spar_stop, the
@@ -729,7 +739,9 @@ register_tool(
     "cast [element=fire] [size=normal|mega|super_mega] target=<player>|at=[x,y,z]|dir=[x,y,z] [speed=8–24] [lead=true — default on] [vary=false] "
     "(MY FIREBALL, the HUMAN path: I CHARGE the real time — normal 1.5 s one hand, mega 3 s both hands, super mega 5.5 s — "
     "with my hand raised at them, then throw at their CHEST; same server checks/parry/catch/damage 3/6/10 HP + burn as a "
-    "person's; my power must be fire: power pick=fire; water/earth = 8B) | "
+    "person's; my power must be fire: power pick=fire) — element=water (8B): a WATER BALL, my pool filled by palm-up make then a "
+    "punch shot (1 u, arcs) or size=mega = a HOLE PUNCH of my whole pool (5 HP); power pick=water; no super mega — element=earth (8B): my "
+    "ROUND BOULDER, base → bow-draw (the server spawns it) → a Straight sends it at them; one size; power pick=earth | "
     "spar_start target=<player> [element=fire] [size=normal] [every_s=3 — floor 1 s, never faster than the hands charge] "
     "[lead=true] [stop_hp_frac=0.25 — never lower] [vary=true] [follow=true] [dist=6] [seed=N] [speed] (SPARRING: a throw every "
     "every_s, each varied (speed/release/aim, seeded), LEADING where they'll walk, ONLY when I can see them; my body walks to keep "
