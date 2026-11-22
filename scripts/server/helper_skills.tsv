@@ -1,0 +1,80 @@
+# helper_skills.tsv — brief text → skills every helper must load FIRST (Zeke 11-22: "make sure that all skills a helper
+# would need is mechanical"). Read by scripts/server/helper_skills.py (select / verify); guarded by
+# scripts/server/tests/test_helper_skills.sh (every skill dir in .claude/skills must appear here at least once).
+#
+# Columns (TAB-separated): skills(comma) <TAB> pattern <TAB> context <TAB> why
+#   pattern  Python regex, case-insensitive, searched in the brief text + the helper's --cwd
+#   context  '-' or a regex that must ALSO match somewhere in the brief (disambiguates words like "fire", "material")
+#   why      one line shown to the helper next to the skill
+# Order = priority: earlier rows win when the cap (helper_skills.py MAX_CORE) is reached.
+# @LUMEN / @BLENDER / @VIDEO / @UI in a context column expand to the shared context regexes in helper_skills.py.
+#
+# ── LUMEN (the VR game) core ────────────────────────────────────────────────────────────────────────────────────────
+lumen-change-impact,helper-fleet-ops,vrgame-testing,godot-engine-pitfalls	\bLUMEN\b|vr_iris|vr\.sh|\bvr temple\b|\btemple\b.*\b(game|build|suite|client|server)\b|\bgodot\b|\.gd\b|\.tscn\b|\bxr\b|openxr|headset	-	LUMEN work: blast radius first, fleet/lane rules, how to test VR headless, Godot traps
+vr-multiplayer-merge-test-deploy	integration branch|vr\.sh (land|ship|deploy)|ship\.sh|land\.sh|deploy_all|full regress|\btriage\b|rollback|protocol hash|merge (the |these |several |many |\d+ )?(feature )?branches|\bland(ing)? (the |a |these |\d+ )?branch	-	landing/merging/shipping order, triage NEW vs PRE-EXISTING, deploy gates
+helper-fleet-ops	helper\.sh|\bhelpers?\b.*\b(fleet|lane|lease|refill|cap)|\blanes?\b|quiet-?box|tower_job|tower_lane|worker\.py|bgjob|bg_job|cgroup|--mem\b|\btower\b|\bwsl\b|win101	-	sharing lanes/tower/quiet-box/memory with other helpers
+# ── LUMEN feature areas ─────────────────────────────────────────────────────────────────────────────────────────────
+vrgame-interaction-physics,game-reverse-engineering	\bguns?\b|firearm|rifle|pistol|shotgun|weapons?\b|\bswords?\b|\bhands?\b|fingers?|thumb|\bgrab|\bthrow|climb|physics|\bjolt\b|punch|holster|recoil|melee|\bstab|slice|locomotion|\bswing|flight|tunnel(l)?ing|jitter	@LUMEN	hands/grab/throw/weapons/locomotion craft — and BONELAB first for any physics fail (Zeke 11-13)
+game-reverse-engineering	BONELAB|BONEWORKS|Blade ?(&|and) ?Sorcery|\bB&S\b|Demigod|RUMBLE|decompil|ILSpy|Cpp2IL|UnityPy|il2cpp|reverse[- ]engineer|re_fetch|re_work|ReversePort|\bREA\b	-	how another game does it: fetch, decompile, learn-and-rewrite
+vrgame-performance	\bperf\b|performance|draw ?calls|\bdraws\b|\bfps\b|frame ?(time|budget|rate)|stutter|hitch|reproject|\blods?\b|multimesh|occlusion|[gc]pu[- ]bound|foveat|\blag\b|laggy|render scale|3060	@LUMEN	measured VR frame budgets, draw calls, LOD, foveation
+vrgame-graphics-lookdev	look ?dev|lighting|shaders?\b|materials?\b|textures?\b|\bpbr\b|specular|bloom|\bsky\b|water|puddle|looks? (good|bad|real|cg|cheap|fake)|visuals?\b|aliasing|shimmer	@LUMEN	making the VR world LOOK good inside the frame budget
+vrgame-avatars-ik	avatars?\b|\bik\b|inverse kinematics|skeleton|full[- ]body|elbows?|knees?|\bvrm\b|body yaw|statues?\b	@LUMEN	full-body avatars, IK solvers, poles, body yaw
+npc-avatar-prep,vrgame-avatars-ik	\bnpcs?\b|meshy|police|fire guard|civilians?|humanoid|autorig|IrisDeliver	-	Meshy humanoids → game-ready LUMEN avatars/NPCs
+vrgame-audio-voice	audio|sounds?\b|voice chat|proximity voice|\bvad\b|opus codec|hrtf|reverb|\bsfx\b|\bmic\b|\bhear|\bears\b	@LUMEN	VR audio + voice (attenuation, proximity voice, VAD)
+vrgame-crossplay-desktop	desktop (mode|player|client|players)|crossplay|cross-play|mouse|keyboard|gamepad|flat[- ]screen|non-vr	@LUMEN	VR + desktop in one world: verbs, fairness caps, UI parity
+vrgame-dedicated-server	dedicated server|temple server|LinuxServer|deploy_temple_server|headless server|server export|vr-temple\.service|server tick|\bCT 110\b	-	the headless Linux game server: export, sandbox, tick
+vrgame-multiplayer-architecture	multiplayer (architecture|sync|authority|bug)|netcode|net\.gd|authority|ownership|replicat|\brpcs?\b|late join|latency|netem|interpolat|prediction|\bsync(ing|ed)?\b	@LUMEN	authority model, who simulates what, late joiners, lag
+vr-anticheat-plausibility	anti-?cheat|plausib|cheat(s|ing)?\b|speed ?hack|teleport ?hack|validate (pose|hand)|reach clip	-	server-side plausibility checks on client poses/physics
+game-minigames-open-world,game-design-core	minigames?|mini-games?|spleef|lobby|lobbies|ready[- ]checks?|round[- ]based|archery|scoreboard|game modes?|\btag game	-	round-based minigames in a shared world: entry, lobbies, ready checks, votes
+game-design-core	game design|game feel|\bjuice|core loop|\bfun\b|tutorial|reward|progression|difficulty|balanc|playtest	-	general design craft: loops, feel, juice, balance
+modular-city-building	\bcity\b|cities|skyscrapers?|sidewalks?|\bstreets?\b|plazas?|districts?|storeys?|facades?|\bbuildings\b|architecture	-	make one piece, then stack + repeat with instancing (Zeke 11-14)
+lumen-friend-onboarding	\bfriends?\b|invites?\b|irisinvite|wireguard|wg-gate|\bwg\b|LUMEN-Setup|setup\.exe|onboard	-	getting a friend in: invite, .irisinvite bundle, WireGuard key, setup release
+tower-pc-maintenance	drivers?\b|\bbios\b|\btpm\b|windows update|remote_ps|scheduled task|chipset|firmware|disk (health|space)|\bC: ?drive|defender	\btower\b|windows|win101	maintenance on Zeke's Windows tower over ssh, hidden, no focus stealing
+# ── Blender ────────────────────────────────────────────────────────────────────────────────────────────────────────
+blender-rules,blender-headless-batch-scripting	blender|\bbpy\b|\.blend\b|\beevee\b|\bcycles\b|blender-kleer|blender-anim	-	bpy anti-patterns + running Blender headless from the CLI
+blender-render-optimization	render(s|ing|ed)?\b|render\.sh|samples|denois	@BLENDER	faster EEVEE renders, measured not guessed; renders only via render.sh
+blender-music-scene-pipeline,blender-audio-reactive	music (scene|video)|song scenes?|lyric|lyric_scenes|analyze_song|song_map|beat[- ]sync	-	WAV → song scene → delivered MP4, the whole pipeline + its gotchas
+blender-audio-reactive	audio[- ]reactive|visuali[sz]er|spectrum|bake sound|beat grid|onsets?	-	per-frame bands/beats → drivers and keys
+blender-geometry-nodes-python	geometry nodes|geonodes|\bgn\b|node groups?|scatter|instance on points	@BLENDER	building GN trees from Python, modifier inputs 5.1 vs 5.2
+blender-mesh-editing-and-bmesh	bmesh|mesh edit|from_pydata|foreach_[gs]et|vertices|decimat|retopo|meshes\b	@BLENDER	bmesh vs bpy.ops, bulk mesh data, evaluated meshes
+blender-procedural-materials-and-shaders,blender-photoreal-lookdev	materials?\b|shaders?\b|principled|node tree|textures?\b	@BLENDER	shader graphs from Python, Principled BSDF 4.x socket names
+blender-photoreal-lookdev	photoreal|look ?dev|looks? (cg|fake|plastic|real)|hdri|poly ?haven|ambientcg|\bagx\b|compositor|realistic|realism	@BLENDER	PBR rules, scanned textures, HDRI key light, AgX, 5.x compositor
+blender-bake-high-to-low	normal maps?|bake (normal|high|low|detail)|high[- ]poly|low[- ]poly|\bcage\b|selected[- ]to[- ]active	-	cage-baking high-poly detail into a low-poly normal map
+blender-drivers-and-handlers	driver_add|pydriver|driver_namespace|\bdrivers?\b|handlers?\b|frame_change	@BLENDER	Blender drivers + app handlers (restricted-access gate, @persistent)
+blender-fire-smoke-realism	\bfire\b|smoke|steam|explosions?|plumes?|mantaflow|\bvdb\b|openvdb|rocket|launch pad	@BLENDER	realistic fire/smoke/plumes on a render budget, VDB import
+blender-slotted-actions-animation	keyframes?|f-?curves?|animat|action slots?|\bnla\b|anim_utils	@BLENDER	5.x slotted Actions: keys and F-curves from Python
+blender-terrain-and-cityscapes	terrain|landscape|horizon|sky texture|coastline|city lights|orbit|altitude|mountains?|\bcity\b|cities|skyscrapers?	@BLENDER	procedural terrain, GN city blocks, 5.x sky + sun
+blender-real-world-city-terrain	openstreetmap|\bosm\b|overpass|copernicus|glo-30|real (city|place|terrain)|\bdem\b|heightmap	-	real places: OSM footprints on real terrain to the horizon
+blender-vse-python	\bvse\b|sequencer|video sequence|\bstrips?\b|cut (the )?clips|slideshow	@BLENDER	Video Sequence Editor edits + render from Python
+# ── Video / ffmpeg ─────────────────────────────────────────────────────────────────────────────────────────────────
+ffmpeg-filter-complex-patterns	ffmpeg|filter_complex|\bmux|xfade|transcod|\bencod|h\.?26[45]|\bmp4\b|picture[- ]in[- ]picture	-	filter_complex syntax, multi-input composition, audio mixing
+ffmpeg-captions-subtitles	subtitles?|captions?\b|\bsrt\b|\.ass\b|\bvtt\b|whisper	@VIDEO	burning/adding/styling subtitles
+ffmpeg-karaoke-animated-text	karaoke|scrolling credits|typewriter|animated text|drawtext|lyrics? on (screen|video)	-	karaoke + animated text via ASS/drawtext
+ffmpeg-kinetic-captions,viral-video-animated-captions	kinetic|word[- ](grow|pop|bounce|by[- ]word)|capcut|animated captions|word[- ]level captions	-	kinetic / CapCut-style word captions
+ffmpeg-transitions-effects	transitions?\b|crossfade|dissolve|\bwipes?\b|fade (in|out)	@VIDEO	xfade transitions, fades, wipes between clips
+ffmpeg-video-analysis	blackdetect|freezedetect|freeze frames?|black frames?|blurry|scene (change|detect)|quality control|video analysis|ffprobe|\bvmaf\b|\bpsnr\b|\bssim\b|cropdetect	-	automated video QC: black/frozen/blurry frames, scene changes
+viral-video-platform-specs,zeke-video-edit-styles	tiktok|youtube shorts|\bshorts\b|\breels\b|viral|youtube|instagram|vertical video|9:16	-	platform specs + Zeke's house edit styles
+viral-video-hook-templates	\bhooks?\b|first (3|three) seconds|retention|attention[- ]grab	@VIDEO	first-3-second hook templates
+zeke-video-edit-styles	gameplay (footage|clips?|video)|game bar|\bxbox\b|house styles?|behind[- ]the[- ]scenes|edit (his |zeke'?s )?(footage|video|clips)	-	editing Zeke's footage in named house styles, A/B per platform
+# ── Web / UI design ────────────────────────────────────────────────────────────────────────────────────────────────
+taste-skill,soft-skill	website|landing page|frontend|front-end|\bcss\b|\bhtml\b|\breact\b|tailwind|web ?app|orb app|\btauri\b|portfolio|\bui\b|dashboard	-	anti-slop frontend direction + high-end visual design rules
+redesign-skill	redesign|restyle|make it look (better|premium|nicer)|polish the (ui|app|page)|ui audit	-	upgrade an existing UI without breaking it
+minimalist-skill	minimal(ist)?\b|editorial|monochrome|bento	@UI	clean editorial UI style
+brutalist-skill	brutalis[tm]|terminal aesthetic|swiss (type|grid)|industrial ui	-	raw mechanical / brutalist UI style
+stitch-skill	\bstitch\b|design\.md|design system	-	DESIGN.md design-system generation
+image-to-code-skill	image[- ]to[- ]code|mockup|screenshot to (code|html)|match (the|this) (design|image|mock)	-	implement a UI to match a design image
+motion-design	animations?\b|transitions?\b|easing|micro-?interactions?|motion design|framer|gsap|lottie|\bspring\b	@UI	UI motion: timing, easing, choreography
+# ── Animation principles (bodies, gestures, orb, statues, characters) ──────────────────────────────────────────────
+disney-timing-principle-mastery,disney-slow-in-out-mastery,disney-anticipation-mastery,disney-arc-mastery	gestures?\b|emotes?\b|character animation|animat(e|ion|ing) (a |the |her |his |my )?(character|body|orb|statue|npc|avatar|vector|robot|hand|head)|idle (motion|animation)	-	the four principles that make body/gesture motion read as alive, not robotic
+disney-anticipation-mastery	anticipation|telegraph|wind-?up	@ANIM	telegraph an action before it happens
+disney-appeal-mastery	\bappeal\b|charm|character design|motion signature	@ANIM	motion people want to watch
+disney-arc-mastery	\barcs?\b|trajector|motion paths?	@ANIM	natural curved motion paths
+disney-exaggeration-mastery	exaggerat|push the motion|too subtle	@ANIM	how far past realism to push
+disney-follow-through-overlapping	follow[- ]through|overlapping|secondary motion|\bhair\b|cloth|fabric|jiggle|settl(e|ing)	@ANIM	drag, momentum, settle on appendages/cloth/hair
+disney-secondary-action-mastery	secondary action|fidget|feel(s)? alive|idle (motion|animation|life)	@ANIM	supporting motion that adds life without distracting
+disney-slow-in-out-mastery	ease[- ]?in|ease[- ]?out|slow[- ]in|easing|accelerat	@ANIM	easing that makes motion feel physical
+disney-solid-drawing-mastery	solid drawing|volume[- ]preserv|dimensional|keeps? (its )?shape	@ANIM	motion that keeps 3-D form and structure
+disney-squash-stretch-mastery	squash|stretch|bounc(e|y|ing)|impact deform	@ANIM	elastic deformation, weight on impact
+disney-staging-mastery	staging|composition|camera framing|shot (list|composition)|framing|blocking out the shot	-	one clear idea per moment: composition + framing
+disney-straight-ahead-pose-mastery	pose[- ]to[- ]pose|straight[- ]ahead|key poses|blocking pass	@ANIM	pose-to-pose vs straight-ahead workflow
+disney-timing-principle-mastery	timing|pacing|rhythm|how long (the|each) (move|motion|beat)	@ANIM	durations and pacing that carry weight and emotion

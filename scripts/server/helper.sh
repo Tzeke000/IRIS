@@ -11,7 +11,12 @@
 # Delegated != done (11-01): worker.py --ledger opens a "delegated" action in the act ledger at launch;
 # it stays OPEN (pending verification) until I check the work and close it with evidence.
 #
-# usage: helper.sh NAME PROMPT_FILE [--mem 8G] [--timeout 7200] [--cwd DIR] [--model M]
+# usage: helper.sh NAME PROMPT_FILE [--mem 8G] [--timeout 7200] [--cwd DIR] [--model M] [--skills a,b]
+#   SKILLS (11-22, Zeke: "make sure that all skills a helper would need is mechanical"): helper_skills.py picks the
+#     skills from the brief (+ --cwd) via helper_skills.tsv and PREPENDS a mandatory "load these first" block; --skills
+#     adds more. At the end the helper's transcript (--session-id) is checked: skills_loaded/skills_missing go to
+#     NAME.worker.log, NAME.skills.json and the helper_done wake line. A non-IRIS --cwd gets --add-dir IRIS (else the
+#     IRIS project skills do not load at all - 23 /data/projects/vr_iris helpers before 11-22 had none).
 #        helper.sh tell NAME "message"   -> appends a timestamped line to state/helpers/NAME.inbox (11-06);
 #          every helper is told to `cat` its inbox between steps, act on new lines, and say what it did in its report
 #   LOCKED DOWN by default (11-02, V3 spec §6/§13): no sudo, no secrets, no ssh keys; --trusted-ssh keeps ~/.ssh only.
@@ -36,12 +41,13 @@ if [ "$1" = tell ]; then
   exit 0
 fi
 NAME=$1; PROMPT_FILE=$2; shift 2
-MEM=8G; TIMEOUT=7200; CWD="$ROOT"; MODEL="${IRIS_HELPER_MODEL:-claude-opus-5-5}"; LOCK=helper; LEASES=""
+MEM=8G; TIMEOUT=7200; CWD="$ROOT"; MODEL="${IRIS_HELPER_MODEL:-claude-opus-5-5}"; LOCK=helper; LEASES=""; XSKILLS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --trusted-ssh) LOCK=helper-ssh;;   # keeps ~/.ssh (tower/temple builds); still NO sudo, NO secrets
     --mem) MEM=$2; MEM_SET=1; shift;; --timeout) TIMEOUT=$2; shift;; --cwd) CWD=$2; shift;; --model) MODEL=$2; shift;;
     --leases) LEASES=$2; shift;;      # 11-03: comma-separated globs this helper may write (file leases, log-only)
+    --skills) XSKILLS=$2; shift;;     # 11-22: extra skills on top of the map's pick (comma-separated)
     *) echo "unknown arg $1" >&2; exit 2;;
   esac; shift
 done
@@ -55,7 +61,19 @@ done
 [[ "$MEM" =~ ^[0-9]+$ ]] && { echo "helper: --mem $MEM has no unit ⇒ ${MEM}G" >&2; MEM=${MEM}G; }
 [[ "$MEM" =~ ^[0-9]+(\.[0-9]+)?[GT]$ ]] || { echo "helper: --mem '$MEM' refused — use e.g. 16G (a helper needs ≥1G)" >&2; exit 2; }
 OUT="$ROOT/state/helpers"; mkdir -p "$OUT"
-cp "$PROMPT_FILE" "$OUT/$NAME.prompt.md"
+# 11-22 MECHANICAL SKILLS: the "load these first" block goes ON TOP of the brief (selection reads the brief + --cwd).
+if ! "$PY" "$ROOT/scripts/server/helper_skills.py" block "$PROMPT_FILE" --cwd "$CWD" --extra "$XSKILLS" \
+     --out "$OUT/$NAME.skills.tsv" > "$OUT/$NAME.prompt.md.skills" 2> "$OUT/$NAME.skills.err"; then
+  echo "helper: WARNING skill selection failed ($(head -c 200 "$OUT/$NAME.skills.err")) - default skill only" >&2
+  printf 'helper-fleet-ops\tdefault (skill selection failed)\tcore\n' > "$OUT/$NAME.skills.tsv"
+  printf 'MANDATORY FIRST STEP: load the skill helper-fleet-ops with the Skill tool before any other work.\n\n---\n\n' > "$OUT/$NAME.prompt.md.skills"
+fi
+cat "$OUT/$NAME.prompt.md.skills" "$PROMPT_FILE" > "$OUT/$NAME.prompt.md"; rm -f "$OUT/$NAME.prompt.md.skills"
+echo "helper: skills $(awk -F'\t' '$3=="core"{printf "%s%s", (n++?",":""), $1}' "$OUT/$NAME.skills.tsv")" >&2
+SID="$("$PY" -c 'import uuid; print(uuid.uuid4())')"   # the transcript lands at ~/.claude/projects/*/SID.jsonl
+# skills load only from the cwd's project (.claude/ is git-ignored, so worktrees have none) - else --add-dir the live repo
+SKROOT="$ROOT"; [ -d "$ROOT/.claude/skills" ] || SKROOT="$HOME/IRIS"
+ADDDIR=""; [ "$(cd "$CWD" 2>/dev/null && pwd -P)" = "$(cd "$SKROOT" && pwd -P)" ] || ADDDIR="--add-dir $SKROOT"
 # Standing rules every helper gets (11-02: a helper's FAKE Discord-shaped test token blocked a push - GitHub
 # push protection can't tell fake from real, and the IRIS repo is PUBLIC).
 cat >> "$OUT/$NAME.prompt.md" <<'RULES'
@@ -103,10 +121,14 @@ export PATH="$ROOT/scripts/server/helper_shims:\$PATH"
 t0=\$(date +%s)
 # ISOLATED: no hooks (the inbox-checkpoint hook would steal Zeke's messages into the helper), no MCP
 # (.mcp.json would spawn a SECOND iris runtime; plugins a second Discord bot), no user settings.
-"$CLAUDE" -p --model "$MODEL" --setting-sources project --strict-mcp-config \\
+"$CLAUDE" -p --model "$MODEL" --session-id "$SID" $ADDDIR --setting-sources project --strict-mcp-config \\
   --settings '{"disableAllHooks": true}' --dangerously-skip-permissions --output-format text \\
   < "$OUT/$NAME.prompt.md" > "$OUT/$NAME.report.md" 2> "$OUT/$NAME.log"
 rc=\$?
+# (hfleet-1122) did the helper load the skills it was told to? (transcript check; never blocks the wake-me below)
+export SKILLS_LINE=\$(cd "$ROOT" && timeout 60 "$PY" scripts/server/helper_skills.py verify --session "$SID" \\
+  --skills "$OUT/$NAME.skills.tsv" --json "$OUT/$NAME.skills.json" 2>&1 | tail -n1)
+echo "[helper] \$SKILLS_LINE" >> "$OUT/$NAME.worker.log"
 # (treeguard-1114) 11-14 a helper left a git worktree INSIDE project/ (wt_i5b_pre_ab; Godot imported it, a unit went red):
 # after every helper, the harness tree guard looks at the main checkouts; any ✗ rides along in the wake-me line below.
 TG=/data/projects/vr_iris/harness/tools/tree_guard.sh
@@ -122,18 +144,23 @@ act_line = (f" Ledger action {act} (kind delegated) is OPEN = pending verificati
             f"close it with act close id={act} (success needs evidence; failure wants a lesson)."
             if act else "")
 tw = os.environ.get("TREE_WARN", "").strip()
+sk = os.environ.get("SKILLS_LINE", "").strip() or "skills_check=UNKNOWN (verify produced nothing)"
+sk_line = f" Skills: {sk}." + (" ⚠ It SKIPPED required skills - weigh its work accordingly."
+                               if ("skills_missing=" in sk and "skills_missing=-" not in sk) else "")
 tree_line = (" TREE GUARD after this helper (maybe its stray, maybe an older one): " + tw +
              " - land/regress/ship/export will REFUSE until it is removed.") if tw else ""
 iris_llm.submit(
     f"[HELPER DONE - automated, not Zeke] Out-of-process helper '{name}' exited rc={rc} after "
     f"{(time.time()-t0)/60:.0f} min. Report: /home/iris/IRIS/{rep} (log: state/helpers/{name}.log). "
     "Read the report, review/verify the work as usual, tell Zeke on Discord if it matters, then reply here "
-    "with one line (e.g. 'seen') via llm_reply." + act_line + tree_line,
+    "with one line (e.g. 'seen') via llm_reply." + sk_line + act_line + tree_line,
     kind="helper_done", requester="helper:" + name, deadline_s=24 * 3600, priority=2)
 PYEOF
 exit \$rc
 EOF
 chmod 700 "$INNER"
+# HELPER_DRYRUN=1 (tests, 11-22): stop here - prompt, skills tsv and run.sh are written, nothing is launched.
+[ -n "${HELPER_DRYRUN:-}" ] && { echo "helper: DRY RUN - not launched. prompt=$OUT/$NAME.prompt.md run=$INNER"; exit 0; }
 # --side-effects reversible: a helper edits repos/branches; it never deploys unless its prompt says so
 [ -f "$OUT/$NAME.worker.log" ] && mv -f "$OUT/$NAME.worker.log" "$OUT/$NAME.worker.log.prev"   # fresh log: the admission check below reads it
 nohup "$PY" "$ROOT/scripts/server/worker.py" run --kind helper --name "helper-$NAME" --mem "$MEM" \
