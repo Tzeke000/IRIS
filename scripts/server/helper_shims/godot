@@ -4,8 +4,37 @@
 # helper.sh puts this dir FIRST on a helper's PATH. While /data/vrlanes/PAUSE is in force it refuses (rc 74) unless the run is
 # already admitted (inside a lane / under an admitted vr.sh) or the deploy gate overrides; VR_PAUSE_WAIT=S waits instead.
 # Light calls (--version, --help) always pass. Then it execs the real godot.
-REAL=${GODOT_REAL:-/data/tools/godot/4.7.2/Godot_v4.7.2-stable_linux.x86_64}
+# (hfleet-1122) THE ENGINE: the harness's godot_bin.conf (THE engine switch: the patched 4.7.2-n9), not the stock 4.7.2 this
+#   shim used to hard-code — a helper's direct run tested a different engine than every suite. GODOT_REAL / GODOT_BIN override.
+# (hfleet-1122) NO IMPORT INTO A SHARED CHECKOUT: `godot --import` / `-e` with the MAIN project (--path or cwd) rewrites its .godot
+#   class cache + imports while other helpers' suites and every lane (overlay base layer) read it. Refused (rc 73) outside a lane;
+#   use your worktree (vr.sh worktree) or run it in a lane (VR_LANE=auto vr.sh …). GODOT_SHARED_OK=1 only if Iris said so.
+HARNESS_CONF=${GODOT_SHIM_CONF:-/data/projects/vr_iris/harness/godot_bin.conf}
+REAL=${GODOT_REAL:-${GODOT_BIN:-}}
+if [ -z "$REAL" ] && [ -f "$HARNESS_CONF" ]; then REAL=$(sed -n 's/^GODOT_BIN=//p' "$HARNESS_CONF" | tail -1); REAL=${REAL/#\~/$HOME}; fi
+[ -n "${REAL:-}" ] && [ "$(readlink -f "$REAL" 2>/dev/null)" = "$(readlink -f "$0")" ] && REAL=""   # never exec ourselves
+[ -x "${REAL:-}" ] || REAL=/data/tools/godot/4.7.2/Godot_v4.7.2-stable_linux.x86_64
 case " $* " in *" --version "*|*" --help "*) exec "$REAL" "$@";; esac
 LPS=/data/projects/vr_iris/harness/tools/lanepause.sh
 if [ -f "$LPS" ]; then . "$LPS"; lp_check "godot $*" || exit 74; fi
+if [ -z "${VR_IN_LANE:-}" ] && [ -z "${GODOT_SHARED_OK:-}" ]; then
+  imp=""; path=""; prev=""
+  for a in "$@"; do
+    case "$a" in --import|-e|--editor) imp=$a;; --path=*) path=${a#--path=};; esac
+    [ "$prev" = --path ] && path=$a; prev=$a
+  done
+  if [ -n "$imp" ]; then
+    [ -n "$path" ] || path=$PWD
+    rp=$(cd "$path" 2>/dev/null && pwd -P)
+    IFS=: read -ra _prot <<<"${GODOT_SHIM_PROTECT:-/data/projects/vr_iris/project}"
+    for m in "${_prot[@]}"; do
+      if [ -n "$rp" ] && [ "$(cd "$m" 2>/dev/null && pwd -P)" = "$rp" ]; then
+        echo "godot shim (hfleet-1122): REFUSED \`godot $imp\` on the MAIN project $rp — its .godot cache is shared by every helper's" \
+             "suites and every lane's base layer. Import in YOUR worktree (vr.sh worktree NAME), or run in a lane (VR_LANE=auto vr.sh …)." \
+             "Override only if Iris said so: GODOT_SHARED_OK=1" >&2
+        exit 73
+      fi
+    done
+  fi
+fi
 exec "$REAL" "$@"
