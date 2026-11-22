@@ -6,6 +6,12 @@
 # usage: bg_job.sh NAME [--mem 8G] [--timeout 7200] [--cwd DIR] -- command args...
 #   output -> state/jobs/NAME.out   ·   on exit: a pending LLM-bridge request (kind job_done) with rc + tail
 set -euo pipefail
+# (hfleet-1122) a locked-down helper has no user bus, so systemd-run cannot work there - and a unit it COULD start would
+# outlive the helper. Say so up front instead of a cryptic "Failed to connect to bus".
+if [ -n "${IRIS_LOCKDOWN:-}" ]; then
+  echo "bg_job.sh: refused inside a locked-down helper (no user bus; nothing may outlive the helper). Run the command in the FOREGROUND (it is capped by your own unit), or give Iris the exact command to run from her session." >&2
+  exit 77
+fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 PY="${IRIS_PYTHON:-$HOME/venvs/iris-v100/bin/python}"
 [ $# -ge 3 ] || { sed -n 2,8p "$0"; exit 2; }

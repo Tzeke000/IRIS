@@ -7,6 +7,12 @@
 #   bgjob.sh rerun8 /home/iris/IRIS/scratch/lands_1110/rerun8.sh      (a script: run with bash)
 #   bgjob.sh flyre -- bash vr.sh mp flycarmp                           (any command; runs in the caller's cwd)
 set -euo pipefail
+# (hfleet-1122) a locked-down helper has no user bus, so systemd-run cannot work there - and a unit it COULD start would
+# outlive the helper. Say so up front instead of a cryptic "Failed to connect to bus".
+if [ -n "${IRIS_LOCKDOWN:-}" ]; then
+  echo "bgjob.sh: refused inside a locked-down helper (no user bus; nothing may outlive the helper). Run the command in the FOREGROUND (it is capped by your own unit), or give Iris the exact command to run from her session." >&2
+  exit 77
+fi
 NAME=${1:?NAME}; shift
 IRIS=/home/iris/IRIS; OUT=$IRIS/scratch/jobs/$NAME.out; mkdir -p "$IRIS/scratch/jobs"
 if [ "${1:-}" = "--" ]; then shift; CMD=("$@"); else S=$(readlink -f "$1"); shift; [ -f "$S" ] || { echo "no such script: $S"; exit 2; }; CMD=(bash "$S" "$@"); fi

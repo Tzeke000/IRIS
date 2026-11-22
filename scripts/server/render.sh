@@ -9,5 +9,12 @@
 set -e
 [ $# -ge 2 ] || { echo "usage: $0 <unit-name> <command> [args...]" >&2; exit 2; }
 name=$1; shift
+# (hfleet-1122) inside a locked-down helper there is no user bus: run the render IN PLACE - the helper's own worker unit
+# already sits in iris-workers.slice with its --mem cap, so a runaway render still dies alone (raise the helper's --mem).
+if [ -n "${IRIS_LOCKDOWN:-}" ]; then
+  echo "render.sh: in a helper ⇒ rendering in place ($name) inside the helper's own capped unit (MEM/SWAP ignored; nice 10)" >&2
+  [ -w /proc/self/oom_score_adj ] && echo 500 > /proc/self/oom_score_adj 2>/dev/null
+  exec nice -n 10 "$@"
+fi
 exec systemd-run --user --unit="$name" --slice=iris-workers-render.slice \
   -p OOMScoreAdjust=500 -p MemoryMax=${MEM:-20G} -p MemorySwapMax=${SWAP:-2G} -p Nice=10 "$@"
