@@ -33,4 +33,7 @@ def _isolate_shared_state(tmp_path_factory, monkeypatch):
         def guarded(base_dir, _real=real):
             return _real(base if Path(base_dir).resolve() == ROOT else base_dir)
         monkeypatch.setattr(mod, "configure", guarded)
+    # (hfleet-1122) no test may wake Iris: every LLM-bridge request (job_done/helper_done/…) - in-process AND from a
+    # subprocess (env is inherited) - lands in this tmp dir, never the live state/iris_llm.
+    monkeypatch.setenv("IRIS_LLM_DIR", str(base / "state" / "iris_llm"))
     yield base

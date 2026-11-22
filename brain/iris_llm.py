@@ -169,6 +169,11 @@ def configure(base_dir: Path | str) -> None:
 
 def _llm_dir() -> Path:
     """Canonical LLM dir. Prefer brain/iris_paths.paths.llm_dir if configured."""
+    # (hfleet-1122) tests/conftest.py points this at a tmp dir for the whole suite, subprocesses included: a test's
+    # fake launch failure sent Iris a REAL job_done wake (pytest run from the live tree, "." = the live state/).
+    env_dir = os.environ.get("IRIS_LLM_DIR")
+    if env_dir:
+        return Path(env_dir)
     try:
         from brain.iris_paths import paths as _paths
         if _paths._root is not None:
