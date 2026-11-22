@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# helper_shims/git (hfleet-1122) — helpers share git state that ONE careless command can wreck for everyone:
+#  * the MAIN checkouts (~/IRIS = Iris's live runtime; vr_iris project + harness = lane 0 and every lane's base layer):
+#    11-22 a helper ran `git checkout -b` in ~/IRIS, switching the branch under the running body. A read-only HEAD alone
+#    does not stop it (git rewrites the working tree BEFORE it writes HEAD), so this shim refuses before any file moves:
+#    checkout/switch of a branch or commit, reset --hard, clean, and merge/pull/rebase/cherry-pick/revert/am in a main checkout.
+#  * refs/stash is ONE list shared by every worktree of a repo (land.sh parks its noise stashes there too): a helper's
+#    `git stash pop` can take ANOTHER helper's stash. Mutating stash is refused everywhere; list/show pass.
+# helper.sh puts helper_shims first on a helper's PATH. Everything else execs the real git untouched.
+# Override (only when Iris says so): IRIS_GIT_SHIM_OFF=1. Test seam: GIT_SHIM_PROTECT="dir1:dir2".
+SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+REAL=${GIT_REAL:-}
+if [ -z "$REAL" ]; then
+  IFS=: read -ra _p <<<"$PATH"
+  for d in "${_p[@]}"; do
+    [ -n "$d" ] && [ -x "$d/git" ] || continue
+    [ "$(cd "$d" 2>/dev/null && pwd -P)" = "$SELF_DIR" ] && continue
+    REAL="$d/git"; break
+  done
+fi
+REAL=${REAL:-/usr/bin/git}
+[ -n "${IRIS_GIT_SHIM_OFF:-}" ] && exec "$REAL" "$@"
+
+# split global options (-C dir, -c k=v, --git-dir=…, …) from the subcommand
+pre=(); i=0; args=("$@"); n=${#args[@]}
+while [ $i -lt $n ]; do
+  a=${args[$i]}
+  case "$a" in
+    -C|-c|--git-dir|--work-tree|--namespace|--exec-path) pre+=("$a" "${args[$((i+1))]:-}"); i=$((i+2));;
+    -*) pre+=("$a"); i=$((i+1));;
+    *) break;;
+  esac
+done
+sub=${args[$i]:-}; rest=("${args[@]:$((i+1))}")
+case "$sub" in checkout|switch|stash|reset|clean|merge|pull|rebase|cherry-pick|revert|am) ;; *) exec "$REAL" "$@";; esac
+
+refuse() {
+  echo "git shim (hfleet-1122): REFUSED \`git $sub ${rest[*]}\` — $1" >&2
+  echo "  override ONLY if Iris told you to: IRIS_GIT_SHIM_OFF=1 git …" >&2
+  exit 3
+}
+
+if [ "$sub" = stash ]; then
+  case "${rest[0]:-}" in
+    list|show) exec "$REAL" "$@";;
+  esac
+  # land.sh's own noise stash (Iris runs land; kept working if a helper ever runs it)
+  for ((j=0; j<${#rest[@]}; j++)); do
+    [ "${rest[$j]}" = "-m" ] && [[ "${rest[$((j+1))]:-}" == land-* ]] && exec "$REAL" "$@"
+  done
+  refuse "refs/stash is SHARED by every worktree of this repo (other helpers + land.sh's noise stashes): a pop/apply/drop
+  can take or destroy SOMEONE ELSE's stash. Park work as a commit instead: git commit -am 'wip' (undo later: git reset --soft HEAD~1)."
+fi
+
+top=$("$REAL" "${pre[@]}" rev-parse --show-toplevel 2>/dev/null) || exec "$REAL" "$@"
+top=$(cd "$top" 2>/dev/null && pwd -P) || exec "$REAL" "$@"
+PROTECT=${GIT_SHIM_PROTECT:-$HOME/IRIS:/data/projects/vr_iris/project:/data/projects/vr_iris/harness}
+main=""
+IFS=: read -ra _m <<<"$PROTECT"
+for m in "${_m[@]}"; do
+  [ -n "$m" ] || continue
+  [ "$(cd "$m" 2>/dev/null && pwd -P)" = "$top" ] && { main=$top; break; }
+done
+[ -n "$main" ] || exec "$REAL" "$@"
+why="$main is a MAIN checkout shared by everyone (~/IRIS = Iris's LIVE runtime; vr_iris project/harness = lane 0 + every lane's base).
+  Work in your own worktree: git -C $main worktree add ../wt_<you> -b <branch>   (LUMEN: vr.sh worktree)"
+
+case "$sub" in
+  switch|merge|pull|rebase|cherry-pick|revert|am) refuse "$why (landing into a main checkout is Iris's job: vr.sh land)";;
+  reset) for a in "${rest[@]}"; do [ "$a" = --hard ] && refuse "$why"; done;;
+  clean) refuse "$why";;
+  checkout)
+    cur=$("$REAL" "${pre[@]}" symbolic-ref -q --short HEAD 2>/dev/null)
+    for a in "${rest[@]}"; do
+      case "$a" in
+        --) break;;                                   # `git checkout -- paths` = restore files: allowed
+        -b|-B|--orphan|--detach) refuse "$why";;
+        -*) ;;
+        *) [ "$a" = "$cur" ] && continue              # checking out the branch you are on is a no-op
+           # a revision that is not also a path = a branch/commit switch
+           if "$REAL" "${pre[@]}" rev-parse -q --verify "$a^{commit}" >/dev/null 2>&1 && [ ! -e "$top/$a" ] && [ ! -e "$a" ]; then
+             refuse "$why"
+           fi;;
+      esac
+    done;;
+esac
+exec "$REAL" "$@"

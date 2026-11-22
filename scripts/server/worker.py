@@ -707,7 +707,32 @@ def ledger_exit(act_id: str | None, outcome: str, code=None, detail: str | None 
 # repos + /data/projects writable, GPU visible, `claude -p` answers. The helper still needs ~/.claude/.credentials.json
 # (its own login) — that one credential is unavoidable.
 _SECRET_PATHS = ["~/.iris_private.env", "~/IRIS/config/private.local.json", "~/.claude/channels",
-                 "~/.config/iris/secrets", "~/.anki_vector", "~/.config/gh", "~/.git-credentials"]
+                 "~/.config/iris/secrets", "~/.anki_vector", "~/.config/gh", "~/.git-credentials",
+                 # (hfleet-1122) were READABLE by helpers: the orb token opens :5876 (chat, speak, shutdown); the Blender
+                 # MCP keys; the backup age IDENTITY (decrypts every backup). No helper needs any of them.
+                 "~/.config/iris/orb_token", "~/.config/iris/blender_keys.env", "~/.config/iris/backup_age_identity.age"]
+# (hfleet-1122, Iris 11-22) THE LIVE REPO IS IRIS'S RUNNING BODY: a helper ran `git checkout -b` in ~/IRIS. Read-only
+# HEAD alone is NOT a guard (tested: `git checkout other` rewrites the WORKING TREE first, then fails on HEAD — leaving the
+# other branch's files under a running runtime). So for helpers the live tree is READ-ONLY except the data dirs they
+# legitimately write; .git stays writable (worktree add + commits from worktrees write objects/refs) but HEAD + index are
+# pinned (unshare-tested 11-22: checkout then fails with the tree, HEAD and status all untouched).
+# helpers/shims/git refuses checkout/switch in main checkouts before any file moves. Escape: helper.sh --live-rw.
+_LIVE_REPO = "~/IRIS"
+_LIVE_RW = ["state", "scratch", "profiles", "research", "docs", "logs", ".tmp", ".worktrees", ".claude/skills",
+            ".pytest_cache", ".git"]
+_LIVE_PINNED = [".git/HEAD", ".git/index"]   # index too: else a checkout still stages the other branch (tested)
+
+
+def live_repo_props(live_rw=None) -> list:
+    """ReadOnlyPaths/ReadWritePaths that pin the live repo for a helper (deeper paths win in systemd)."""
+    if live_rw is None:
+        live_rw = os.environ.get("IRIS_HELPER_LIVE_RW") == "1"
+    if live_rw:
+        return []
+    root = os.path.expanduser(_LIVE_REPO)
+    rw = " ".join("-" + os.path.join(root, d) for d in _LIVE_RW)
+    ro = " ".join(["-" + root] + ["-" + os.path.join(root, d) for d in _LIVE_PINNED])
+    return ["-p", f"ReadOnlyPaths={ro}", "-p", f"ReadWritePaths={rw}"]
 # Code that would later run OUTSIDE the sandbox if a helper could edit it.
 _PERSIST_PATHS = ["~/.config/systemd", "~/.bashrc", "~/.profile", "~/.bash_profile", "~/.claude/settings.json",
                   "~/.claude/settings.local.json", "~/IRIS/.claude/settings.json", "~/IRIS/.claude/settings.local.json",
@@ -727,7 +752,7 @@ def lockdown_props(mode) -> list:
     ro = " ".join("-" + os.path.expanduser(p) for p in _PERSIST_PATHS)
     return ["-p", "NoNewPrivileges=yes", "-p", "PrivateUsers=yes", "-p", f"InaccessiblePaths={inacc}",
             "-p", f"ReadOnlyPaths={ro}", "-p", "UnsetEnvironment=DBUS_SESSION_BUS_ADDRESS",
-            "-p", f"Environment=IRIS_LOCKDOWN={mode}"]
+            "-p", f"Environment=IRIS_LOCKDOWN={mode}"] + live_repo_props()
 
 
 def run(a) -> int:

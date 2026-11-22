@@ -20,6 +20,9 @@
 #        helper.sh tell NAME "message"   -> appends a timestamped line to state/helpers/NAME.inbox (11-06);
 #          every helper is told to `cat` its inbox between steps, act on new lines, and say what it did in its report
 #   LOCKED DOWN by default (11-02, V3 spec §6/§13): no sudo, no secrets, no ssh keys; --trusted-ssh keeps ~/.ssh only.
+#   LIVE REPO READ-ONLY (hfleet-1122): ~/IRIS code is read-only for helpers (state/ scratch/ profiles/ research/ docs/ logs/
+#     .worktrees/ .claude/skills/ .git stay writable, .git/HEAD pinned) and the git shim refuses checkout/switch/stash in
+#     the main checkouts — work in a worktree. --live-rw lifts the read-only tree (the git shim still applies).
 #   report  -> state/helpers/NAME.report.md   (the helper's final answer)
 #   log     -> state/helpers/NAME.log         (stderr)
 #   status  -> scripts/server/worker.py status / history --kind helper ; stop: worker.py stop helper-NAME
@@ -48,6 +51,7 @@ while [ $# -gt 0 ]; do
     --mem) MEM=$2; MEM_SET=1; shift;; --timeout) TIMEOUT=$2; shift;; --cwd) CWD=$2; shift;; --model) MODEL=$2; shift;;
     --leases) LEASES=$2; shift;;      # 11-03: comma-separated globs this helper may write (file leases, log-only)
     --skills) XSKILLS=$2; shift;;     # 11-22: extra skills on top of the map's pick (comma-separated)
+    --live-rw) export IRIS_HELPER_LIVE_RW=1;;  # 11-22: let this helper WRITE the live repo's code (default: read-only except data dirs)
     *) echo "unknown arg $1" >&2; exit 2;;
   esac; shift
 done
