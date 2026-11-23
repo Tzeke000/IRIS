@@ -61,7 +61,8 @@ def _capture_frames(n: int = 3) -> list[Any]:
     frames: list[Any] = []
     try:
         import cv2
-        cap = cv2.VideoCapture(0)
+        from brain.camera_device import open_capture  # eyesdev-1123 E1: never a bare index 0
+        cap = open_capture(cv2)
         if not cap.isOpened():
             cap.release()
             return frames

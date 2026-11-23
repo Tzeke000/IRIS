@@ -498,7 +498,10 @@ def _probe_camera_open() -> tuple[bool, str]:
         return False, f"cv2 import failed: {e!r}"
     cap = None
     try:
-        cap = cv2.VideoCapture(0, _cam_backend())
+        # eyesdev-1123 E1: the PIXY by its STABLE identity (by-id / sysfs name), never a bare index 0
+        # (11-22 USB blip re-enumerated it as /dev/video1 and index 0 stayed dark all night).
+        from brain.camera_device import open_capture as _open_capture
+        cap = _open_capture(cv2, _cam_backend())
         if cap is None:
             return False, "VideoCapture returned None"
         opened = bool(cap.isOpened())
@@ -4368,7 +4371,13 @@ def _iris_video_capture_loop(g: dict[str, Any]) -> None:
             return False
 
     def _open_cam():
-        c = cv2.VideoCapture(0, _cam_backend())
+        # eyesdev-1123 E1: re-resolve the PIXY on EVERY (re)open — after a USB blip it comes back
+        # under a new /dev/videoN (the old fd still pins video0). Never cv2.VideoCapture(0).
+        from brain.camera_device import open_capture as _open_capture
+        _cam_where: dict = {}
+        c = _open_capture(cv2, _cam_backend(), detail=_cam_where)
+        g["_cam_device"] = dict(_cam_where)
+        print(f"[iris_video] camera device: {_cam_where}", file=sys.stderr, flush=True)
         # 2026-08-27 THE 30FPS FIX — MJPG 1280x720 @ 60 REQUESTED.
         # The PIXY's firmware AE in any 30fps mode parks at a ~48ms shutter
         # (20fps delivered) regardless of light/mode/exposure props — fully
@@ -4668,6 +4677,13 @@ def _iris_video_capture_loop(g: dict[str, Any]) -> None:
           f"hands/expr/attn @ {1.0 / mediapipe_period:.0f}Hz targets",
           file=sys.stderr, flush=True)
 
+    from brain.camera_device import ReadFailureTracker as _RFT
+    try:
+        _rf_n = int(os.environ.get("IRIS_CAM_REOPEN_AFTER_FAILS", "30") or 30)   # ~1 s at 30 fps
+    except ValueError:
+        _rf_n = 30
+    _read_fail = _RFT(_rf_n)
+
     while True:
         try:
             # Yield the camera while the body is paused so Zeke/another app can use it;
@@ -4686,12 +4702,28 @@ def _iris_video_capture_loop(g: dict[str, Any]) -> None:
                     cap = None
                     time.sleep(1.0)
                     continue
-                print("[iris_video] camera reopened (body resumed)", file=sys.stderr, flush=True)
+                _read_fail.ok()
+                print("[iris_video] camera reopened", file=sys.stderr, flush=True)
             _t0 = time.time()
             ok, frame = cap.read()
             if not ok or frame is None:
+                # eyesdev-1123 E2: N reads in a row failing = the device went away under us (USB blip,
+                # re-enumeration). Release + reopen via E1 so it self-heals in seconds, not hours.
+                if _read_fail.fail():
+                    print(f"[iris_video] reads failing (>= {_read_fail.threshold} in a row or "
+                          f"{_read_fail.max_bad_s:.0f}s with no frame) — releasing + "
+                          f"reopening (reopen #{_read_fail.reopens})", file=sys.stderr, flush=True)
+                    g["_cam_reopens"] = _read_fail.reopens
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                    cap = None
+                    time.sleep(1.0)
+                    continue
                 time.sleep(interval)
                 continue
+            _read_fail.ok()
             # Publish the newest RAW frame for the perception workers. Single
             # atomic tuple swap under the GIL; workers only ever read it, and
             # the capture path never draws on the raw frame (annotate_frame is

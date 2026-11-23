@@ -242,8 +242,24 @@ class V4L2PtzActuator(Actuator):
     _ARCSEC = 3600.0
 
     def __init__(self, device: str | None = None) -> None:
-        self.device = device or os.environ.get("IRIS_PTZ_DEVICE", "/dev/video0")
+        # eyesdev-1123 E1: explicit device > IRIS_PTZ_DEVICE > the PIXY resolved by its stable
+        # by-id path. A pinned "/dev/video0" went dark when a USB blip re-enumerated it (11-22).
+        self._explicit_device = device or os.environ.get("IRIS_PTZ_DEVICE") or None
         self._last = {"pan_deg": 0.0, "tilt_deg": 0.0, "zoom": 1.0}
+
+    @property
+    def device(self) -> str:
+        if self._explicit_device:
+            return self._explicit_device
+        try:
+            from brain.camera_device import ptz_device
+            return ptz_device()
+        except Exception:
+            return "/dev/video0"
+
+    @device.setter
+    def device(self, value: str) -> None:
+        self._explicit_device = value or None
 
     def available(self) -> bool:
         if sys.platform.startswith("win"):

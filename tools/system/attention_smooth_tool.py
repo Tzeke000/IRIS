@@ -513,6 +513,14 @@ class _V4l2AbsJog:
         import fcntl
         import os as _os
         if self._fd is None:
+            # eyesdev-1123 E1: re-resolve the PIXY node on every (re)open unless pinned by env —
+            # after a USB blip the old /dev/video0 is a dead node and the head lives at videoN.
+            if not _os.environ.get("IRIS_PTZ_DEVICE"):
+                try:
+                    from brain.camera_device import ptz_device
+                    self.device = ptz_device()
+                except Exception:
+                    pass
             self._fd = _os.open(self.device, _os.O_RDWR)
         buf = bytearray(struct.pack("Ii", cid, int(val)))
         fcntl.ioctl(self._fd, req, buf)

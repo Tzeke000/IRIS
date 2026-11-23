@@ -164,7 +164,8 @@ class EyeTracker:
         screen_pts: list[tuple[float, float]] = []
         iris_pts: list[tuple[float, float]] = []
 
-        cap = cv2.VideoCapture(0)
+        from brain.camera_device import open_capture  # eyesdev-1123 E1: never a bare index 0
+        cap = open_capture(cv2)
         if not cap.isOpened():
             print("[eye_tracker] calibrate: camera not available")
             return False
