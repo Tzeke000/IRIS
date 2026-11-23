@@ -307,3 +307,61 @@ def test_e3_eyes_reload_linux_refusal_is_honest(monkeypatch):
     monkeypatch.setattr(cd, "find_pixy_usb_port", lambda **kw: None)
     ok, detail = er._restart_camera_device()
     assert not ok and "no PIXY" in detail
+
+
+# ── E4 wired into the resilience supervisor ─────────────────────────────────
+
+def _sup(monkeypatch, tmp_path, reload_result):
+    from brain import resilience_supervisor as rs
+    dms, calls = [], []
+    monkeypatch.setattr(rs, "dm_zeke", lambda t: dms.append(t) or True)
+    monkeypatch.setattr(rs, "_log", lambda *a, **k: None)
+    monkeypatch.setattr(rs, "_ledger_open", lambda *a, **k: "act_test")
+
+    class TD:
+        @staticmethod
+        def handler(params, g):
+            calls.append(params)
+            return reload_result
+    from tools import tool_registry
+    monkeypatch.setitem(tool_registry._REGISTRY, "eyes_reload", TD)
+    return rs, rs.Supervisor({}), dms, calls
+
+
+def test_e4_supervisor_heals_and_dms_on_stale(monkeypatch, tmp_path):
+    rs, sup, dms, calls = _sup(monkeypatch, tmp_path, {"healed": True, "steps": ["frame age after: 0.4s"]})
+    st = {}
+    d = sup._eyes(st, 1000.0, obs={"parked": False, "frame_age_s": 900.0, "capture_thread": True})
+    assert d["action"] == "heal" and d["healed"] is True
+    assert calls == [{"deep": True, "verify_timeout_s": 20}]
+    assert len(dms) == 1 and "HEALED" in dms[0]
+
+
+def test_e4_supervisor_silent_when_parked(monkeypatch, tmp_path):
+    rs, sup, dms, calls = _sup(monkeypatch, tmp_path, {"healed": True})
+    d = sup._eyes({}, 1000.0, obs={"parked": True, "frame_age_s": 36000.0, "capture_thread": True})
+    assert d["action"] == "none" and calls == [] and dms == []
+
+
+def test_e4_supervisor_one_dm_per_episode_then_stand_down(monkeypatch, tmp_path):
+    rs, sup, dms, calls = _sup(monkeypatch, tmp_path, {"healed": False, "steps": ["still stale"]})
+    st, obs = {}, {"parked": False, "frame_age_s": 900.0, "capture_thread": True}
+    for i in range(6):
+        sup._eyes(st, 1000.0 + 60 * i, obs=dict(obs))
+    assert len(calls) == 3, "budget 3 heals / 6 h"
+    assert sum("went dark" in m for m in dms) == 1, dms
+    assert sum("budget is spent" in m for m in dms) == 1, dms
+
+
+def test_e4_observe_reads_park_flags(monkeypatch, tmp_path):
+    from brain import resilience_supervisor as rs
+    from brain.iris_paths import paths as ip
+    flag = tmp_path / "body_pause.flag"
+    monkeypatch.setattr(type(ip), "body_pause_flag", property(lambda self: flag))
+    monkeypatch.setattr(rs, "EYES_QUIET_STATE", tmp_path / "eyes_quiet_hours.json")
+    assert rs.observe_eyes()["parked"] is False
+    flag.write_text("x")
+    assert rs.observe_eyes()["parked"] is True
+    flag.unlink()
+    (tmp_path / "eyes_quiet_hours.json").write_text('{"auto_parked_active": true}')
+    assert rs.observe_eyes()["parked"] is True

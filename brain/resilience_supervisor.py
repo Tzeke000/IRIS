@@ -21,6 +21,12 @@ retry budget so a heal can never become a loop:
   E. WIRE-POD (10-05 test reboot): chipper.exe absent > 3 min => start it (its Run-key
      autostart missed once). Absence only; a hung-but-running chipper is left alone.
 
+  G. EYES (eyesdev-1123, after 10.6 h of dead eyes on 11-22/23 that only the 6-hourly self-check
+     would have seen): newest camera frame older than 5 min while NOT parked (body-pause flag /
+     eyes quiet hours) => heal via `eyes_reload deep=true` (pause -> sysfs USB rebind of the PIXY ->
+     resume -> verify) and DM Zeke once per episode. The capture loop's own read-failure reopen (E2)
+     handles short blips first; this is the backstop.
+
 Every heal is an action-ledger row with an external verifier (success needs evidence);
 budgets exhausted => stand down and DM Zeke ONCE, never loop. State + log under
 state/resilience/. The decision logic is pure (decide_*) so scripts/test_resilience.py
@@ -78,6 +84,9 @@ PRESENCE_TASK = "Iris-Zeke-Presence"
 PRESENCE_STALE_S = 6 * 60          # it writes last_check every 60 s; a /24 sweep can add ~30 s
 PRESENCE_GRACE_S = 3 * 60          # a freshly started watcher gets time for its first sweep
 PRESENCE_BUDGET = (3, 6 * 3600)
+
+EYES_QUIET_STATE = _ROOT / "state" / "eyes_quiet_hours.json"
+EYES_EVERY_S = 60.0
 
 _LOCK = threading.RLock()
 
@@ -412,6 +421,34 @@ def start_presence() -> tuple[bool, str]:
         return False, repr(e)[:200]
 
 
+def observe_eyes() -> dict:
+    """G. In-process view (the supervisor runs INSIDE the runtime, where the frame buffer lives)."""
+    parked = False
+    try:
+        from brain.iris_paths import paths as _ip
+        parked = _ip.body_pause_flag.exists()
+    except Exception:
+        pass
+    if not parked:
+        try:
+            parked = bool(json.loads(EYES_QUIET_STATE.read_text(encoding="utf-8")).get("auto_parked_active"))
+        except Exception:
+            pass
+    age = None
+    try:
+        from brain.frame_store import peek_buffer_age_sec
+        age = peek_buffer_age_sec()
+    except Exception:
+        pass
+    cap_alive = any(t.name == "iris-video-capture" and t.is_alive() for t in threading.enumerate())
+    return {"parked": parked, "frame_age_s": age, "capture_thread": cap_alive}
+
+
+def decide_eyes(obs: dict, st: dict, now: float) -> dict:
+    from brain.camera_device import decide_eyes_stale
+    return decide_eyes_stale(obs, st, now)
+
+
 def port_ok(port: int = 5876) -> bool:
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=2.0):
@@ -530,6 +567,7 @@ class Supervisor:
         self.last: dict = {}
         self._next_vec = 0.0
         self._next_hb = 0.0
+        self._next_eyes = 0.0
         self._pending_verify: list[tuple[float, str, Optional[str]]] = []
 
     def running(self) -> bool:
@@ -584,6 +622,9 @@ class Supervisor:
                 else:
                     out["vector"] = out["wirepod"] = {"action": "none", "why": "server: Vector + wire-pod live on the tower"}
                 out["presence"] = self._presence(st, now)
+            if now >= self._next_eyes:                    # eyes every 60 s (both hosts)
+                self._next_eyes = now + EYES_EVERY_S
+                out["eyes"] = self._eyes(st, now)
             out["relay"] = self._relay_other_dms(st, now)
             if on_tower and now >= self._next_hb:         # tower heartbeat every 120 s
                 self._next_hb = now + HEARTBEAT_EVERY_S
@@ -668,6 +709,43 @@ class Supervisor:
         _log("presence_heal", action=d["action"], why=d["why"], killed=killed, ok=ok, info=info, ledger=aid)
         self._pending_verify.append((now + 150, "presence", aid))
         d.update(ok=ok, info=info, killed=killed, ledger=aid)
+        return d
+
+    # G
+    def _eyes(self, st: dict, now: float, obs: Optional[dict] = None) -> dict:
+        d = decide_eyes(obs if obs is not None else observe_eyes(), st, now)
+        if d["action"] == "none":
+            return d
+        if d["action"] == "stand_down":
+            if not st.get("eyes_stood_down"):
+                st["eyes_stood_down"] = now
+                _log("eyes_stand_down", why=d["why"])
+                dm_zeke("⚠ My eyes are dark (" + d["why"] + ") and my self-heal budget is spent. "
+                        "The camera may need a replug, or a stack restart when someone can.")
+            return d
+        st.setdefault("eyes_heals", []).append(now)
+        aid = _ledger_open("eyes_heal", d["why"], "a fresh camera frame (< 2 s) after the reload",
+                           {"type": "http", "url": "http://127.0.0.1:5876/api/v1/vision/latest_frame",
+                            "expect_status": 200})      # 204 = no frame <= 2 s old
+        info, healed = "", False
+        try:
+            from tools.tool_registry import _REGISTRY
+            td = _REGISTRY.get("eyes_reload")
+            if td is None:
+                info = "eyes_reload tool not registered"
+            else:
+                r = td.handler({"deep": True, "verify_timeout_s": 20}, self.g) or {}
+                healed = bool(r.get("healed"))
+                info = " | ".join(str(x) for x in (r.get("steps") or [])[-4:])[:600]
+        except Exception as e:  # noqa: BLE001
+            info = f"eyes_reload error {e!r}"[:200]
+        _log("eyes_heal", why=d["why"], healed=healed, info=info, ledger=aid, alert=d.get("alert"))
+        self._pending_verify.append((now + 60, "eyes", aid))
+        if d.get("alert") or healed:
+            dm_zeke(("👁 My eyes went dark (" + d["why"] + "). Self-heal (camera USB reset): "
+                     + ("✅ HEALED — frames flowing again." if healed else
+                        "❌ not healed yet — I'll retry (budget 3 / 6 h). Detail: " + info[:300])))
+        d.update(healed=healed, info=info, ledger=aid)
         return d
 
     # B
@@ -833,6 +911,7 @@ def status() -> dict:
             "pairing_alerted": st.get("pairing_alerted", {}),
             "wirepod_heals_6h": sum(1 for t in st.get("wirepod_heals", []) if now - t < WIREPOD_BUDGET[1]),
             "presence_heals_6h": sum(1 for t in st.get("presence_heals", []) if now - t < PRESENCE_BUDGET[1]),
+            "eyes_heals_6h": sum(1 for t in st.get("eyes_heals", []) if now - t < 6 * 3600),
             "stood_down": {k: st[k] for k in ("vector_stood_down", "orb_stood_down", "wirepod_stood_down",
-                                              "presence_stood_down")
+                                              "presence_stood_down", "eyes_stood_down")
                            if st.get(k)}}
