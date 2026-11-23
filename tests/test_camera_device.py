@@ -279,3 +279,31 @@ def test_e4_budget_then_stand_down_and_reset_on_recovery():
     assert d["action"] == "stand_down"
     cd.decide_eyes_stale({"parked": False, "frame_age_s": 1}, st, now=1010)
     assert "eyes_alerted" not in st and "eyes_stale_since" not in st
+
+
+def test_e3_eyes_reload_uses_sysfs_rung_on_linux(monkeypatch):
+    import sys as _sys
+    from tools.system import eyes_reload_tool as er
+    monkeypatch.setattr(_sys, "platform", "linux")
+    monkeypatch.setattr(er.time, "sleep", lambda s: None)
+    monkeypatch.setattr(cd, "find_pixy_usb_port", lambda **kw: "2-2")
+    seen = []
+    monkeypatch.setattr(cd, "usb_rebind", lambda port: (seen.append(port) or (True, "rebound", [])))
+
+    def resolve(detail=None, **kw):
+        detail.update(via="by-id", device="/dev/video0")
+        return "/dev/video0"
+    monkeypatch.setattr(cd, "resolve_camera_device", resolve)
+    monkeypatch.setattr(er, "_restart_camera_device_windows",
+                        lambda: pytest.fail("pnputil path must not run on Linux"))
+    ok, detail = er._restart_camera_device()
+    assert ok and seen == ["2-2"] and "/dev/video0" in detail
+
+
+def test_e3_eyes_reload_linux_refusal_is_honest(monkeypatch):
+    import sys as _sys
+    from tools.system import eyes_reload_tool as er
+    monkeypatch.setattr(_sys, "platform", "linux")
+    monkeypatch.setattr(cd, "find_pixy_usb_port", lambda **kw: None)
+    ok, detail = er._restart_camera_device()
+    assert not ok and "no PIXY" in detail

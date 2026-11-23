@@ -16,9 +16,10 @@ How the eyes actually break (mapped tonight from iris_runtime's video loop):
 
 So this tool runs the full ladder in one call:
   1. PAUSE   — set the body-pause flag; the video loop releases the camera (~0.5s poll).
-  2. RESET   — (deep=true) pnputil /restart-device on the camera PnP device. Needs
-               admin; if pnputil refuses, we say so honestly and continue — step 3
-               alone still covers stream-level poisoning.
+  2. RESET   — (deep=true) Linux: sysfs USB unbind/bind of the PIXY's port via `sudo -n tee`
+               (eyesdev-1123); Windows: pnputil /restart-device. Needs root/admin; if it is
+               refused we say so honestly and continue — step 3 alone still covers
+               stream-level poisoning.
   3. RESUME  — clear the flag; the loop reopens DSHOW and streams again.
   4. VERIFY  — poll brain.frame_store's push buffer (we run INSIDE iris_runtime, so
                this is the ground truth the orb and attention stack actually eat)
@@ -31,6 +32,7 @@ Returns {ok, healed, steps: [...], frame_age_s, note}.
 from __future__ import annotations
 
 import subprocess
+import sys
 import time
 from typing import Any
 
@@ -53,6 +55,35 @@ def _frame_age_s() -> float:
 
 
 def _restart_camera_device() -> tuple[bool, str]:
+    """Device-restart rung, per platform. Linux (the server since 10-07): USB unbind/bind of the
+    PIXY's port via sysfs. Windows (tower era): pnputil. (eyesdev-1123: on the server this rung
+    used to be the pnputil path and died with FileNotFoundError on 11-23.)"""
+    if sys.platform != "win32":
+        return _restart_camera_device_linux()
+    return _restart_camera_device_windows()
+
+
+def _restart_camera_device_linux() -> tuple[bool, str]:
+    """sysfs USB unbind + bind of the PIXY's port (found from /sys/class/video4linux/*/device),
+    written through `sudo -n tee` — refuses cleanly if non-interactive sudo is not allowed. Then
+    waits for the PIXY's stable by-id node to come back (the capture loop re-resolves it)."""
+    from brain import camera_device as cd
+    port = cd.find_pixy_usb_port()
+    if not port:
+        return False, "no PIXY found under /sys/class/video4linux (unplugged? — a USB restart can't help)"
+    ok, detail, _ran = cd.usb_rebind(port)
+    if not ok:
+        return False, detail
+    where: dict = {}
+    for _ in range(20):                  # up to ~10 s for re-enumeration
+        time.sleep(0.5)
+        dev = cd.resolve_camera_device(detail=where)
+        if where.get("via") in ("by-id", "sysfs-name", "env"):
+            return True, f"{detail}; PIXY back at {dev} (via {where['via']})"
+    return False, f"{detail}; but the PIXY did not re-enumerate within 10 s ({where})"
+
+
+def _restart_camera_device_windows() -> tuple[bool, str]:
     """pnputil /restart-device on every OK camera-class device (there's exactly one
     on this tower: the EMEET PIXY). Returns (ok, detail)."""
     ps = (
