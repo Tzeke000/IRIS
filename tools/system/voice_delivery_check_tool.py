@@ -127,7 +127,10 @@ def _voice_delivery_check(params: dict[str, Any], g: dict[str, Any]) -> dict[str
         return any(s - 2 <= t <= ((e if e is not None else time.time()) + 2) for s, e in sessions)
 
     # a line I meant with NO mouth reply within 60 s after it = never reached the mouth
-    unspoken = [t for t in meant if not any(t - 5 <= s <= t + 60 for s in spoke)]
+    # (11-24 06:0x) a line still inside its 60 s window is IN FLIGHT, not unspoken: the fish mouth takes ~7 s to reply, and a check
+    # run 5 s after voice_speak called a line that played 'never reached the mouth' (I then told Zeke his orb app was closed — it wasn't).
+    pending = [t for t in meant if time.time() - t < 60 and not any(t - 5 <= s <= t + 60 for s in spoke)]
+    unspoken = [t for t in meant if time.time() - t >= 60 and not any(t - 5 <= s <= t + 60 for s in spoke)]
     unplayed = [t for t in spoke if sessions and not covered(t)]
     hhmm = lambda xs: [time.strftime("%H:%M:%S", time.localtime(x)) for x in xs[:8]]   # noqa: E731
     issues = []
@@ -147,7 +150,7 @@ def _voice_delivery_check(params: dict[str, Any], g: dict[str, Any]) -> dict[str
         issues.append(f"the ears daemon logged {len(drops)} drop/stale-mute note(s)")
     verdict = "warn" if issues else ("unknown" if sink_err and spoke else "ok")
     return {"ok": True, "verdict": verdict, "since_min": since_min,
-            "meant": len(meant), "mouth_spoke": len(spoke), "sink_sessions": len(sessions),
+            "meant": len(meant), "mouth_spoke": len(spoke), "sink_sessions": len(sessions), "in_flight": len(pending),
             "sink_open_now": bool(sessions and sessions[-1][1] is None) and _sink_reachable(),   # (10-26: the log alone lied —
             "issues": issues,                                                                    #  a 10-21 session never logged 'ended')
             "sink_error": sink_err,
