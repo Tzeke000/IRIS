@@ -56,6 +56,9 @@ while [ $# -gt 0 ]; do
   esac; shift
 done
 [[ "$NAME" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "bad NAME (letters, digits, _ . - only)" >&2; exit 2; }
+# 11-24: "--timeout 240" meant 240 MINUTES but is SECONDS ⇒ two helpers killed at 4 min. Accept 30m/4h suffixes; a bare number < 600 is refused.
+case "$TIMEOUT" in *h) TIMEOUT=$(( ${TIMEOUT%h} * 3600 ));; *m) TIMEOUT=$(( ${TIMEOUT%m} * 60 ));; esac
+[[ "$TIMEOUT" =~ ^[0-9]+$ ]] && [ "$TIMEOUT" -ge 600 ] || { echo "--timeout $TIMEOUT: SECONDS, ≥ 600 (or write 4h / 90m) — a bare small number is almost always minutes by mistake" >&2; exit 2; }
 [ -s "$PROMPT_FILE" ] || { echo "empty/missing prompt file $PROMPT_FILE" >&2; exit 2; }
 # 11-10: powersfw_1110 was OOM-killed at the 8G default after 25 min (Godot suites in its cgroup). A VR brief (mentions
 # vr.sh) defaults to 16G unless --mem was given explicitly.
