@@ -873,6 +873,20 @@ def run(a) -> int:
     if act_id:
         props += [f"--setenv=IRIS_ACT_ID={act_id}"]
     props += lockdown_props(a.lockdown)
+    # (loadproof-1124) CPU RESERVATION for the LUMEN test lanes (harness tools/cpuplan.sh): every worker starts on the shared
+    #   POOL cores (CPUAffinity = a sched affinity, NOT a cpuset ceiling); a test lane the worker starts re-pins itself to ITS
+    #   reserved cores (tools/lane.sh, taskset), so a helper's builds/imports/Blender never land on a running lane's cores.
+    #   Non-suite kinds also get a low CPU weight + nice. IRIS_CPU_POOL=0 = off.
+    _cp = "/data/projects/vr_iris/harness/tools/cpuplan.sh"
+    if os.environ.get("IRIS_CPU_POOL", "1") != "0" and os.path.exists(_cp):
+        try:
+            _pool = subprocess.run(["bash", _cp, "pool"], capture_output=True, text=True, timeout=10).stdout.strip()
+        except Exception:   # noqa: BLE001
+            _pool = ""
+        if _pool:
+            props += ["-p", f"CPUAffinity={_pool}"]
+    if a.kind not in ("regress", "gate", "ship", "land", "suite", "triage"):
+        props += ["-p", "CPUWeight=" + os.environ.get("IRIS_WORKER_CPUWEIGHT", "20"), "-p", "Nice=5"]
     notify = notify_default(a.kind, a.no_notify, a.cmd)
     out_paths: list[str] = []
     job_cmd = list(a.cmd)

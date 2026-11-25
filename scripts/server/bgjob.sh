@@ -25,6 +25,8 @@ while IFS='=' read -r k _; do
   case "$k" in VR_*|RB_*|TL_*|CLIENTSMOKE_*|GATE_*|REGRESS_*|LIVE_*|ZFIGHT_*|MP_*|XR_*) ENVARGS+=(--setenv="$k=${!k}");; esac
 done < <(env)
 [ ${#ENVARGS[@]} -gt 0 ] && echo "env → job: ${ENVARGS[*]//--setenv=/}"
+# (loadproof-1124) start on the POOL cores (harness tools/cpuplan.sh; a sched affinity, not a cpuset): lanes it starts re-pin
+CPUPOOL=$(bash /data/projects/vr_iris/harness/tools/cpuplan.sh pool 2>/dev/null); [ -n "$CPUPOOL" ] && [ "${IRIS_CPU_POOL:-1}" != 0 ] && ENVARGS+=(-p "CPUAffinity=$CPUPOOL")
 systemd-run --user --unit="iris-$NAME" --collect --working-directory="$PWD" "${ENVARGS[@]}" \
   bash "$IRIS/scripts/server/job_notify.sh" "$NAME" "$OUT" -- "${CMD[@]}" >/dev/null 2>&1
 sleep 2
