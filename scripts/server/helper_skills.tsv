@@ -9,6 +9,8 @@
 # Order = priority: earlier rows win when the cap (helper_skills.py MAX_CORE) is reached.
 # @LUMEN / @BLENDER / @VIDEO / @UI in a context column expand to the shared context regexes in helper_skills.py.
 #
+# ── ALWAYS (every helper) ───────────────────────────────────────────────────────────────────────────────────────────
+lean-code	.	-	MANDATORY for every helper (Zeke 11-26): least code that works, reuse/delete over add, diff-budget check; bugs sandboxed + reproduced before fixing
 # ── LUMEN (the VR game) core ────────────────────────────────────────────────────────────────────────────────────────
 lumen-change-impact,helper-fleet-ops,vrgame-testing,godot-engine-pitfalls	\bLUMEN\b|vr_iris|vr\.sh|\bvr temple\b|\btemple\b.*\b(game|build|suite|client|server)\b|\bgodot\b|\.gd\b|\.tscn\b|\bxr\b|openxr|headset	-	LUMEN work: blast radius first, fleet/lane rules, how to test VR headless, Godot traps
 vr-multiplayer-merge-test-deploy	integration branch|vr\.sh (land|ship|deploy)|ship\.sh|land\.sh|deploy_all|full regress|\btriage\b|rollback|protocol hash|merge (the |these |several |many |\d+ )?(feature )?branches|\bland(ing)? (the |a |these |\d+ )?branch	-	landing/merging/shipping order, triage NEW vs PRE-EXISTING, deploy gates
