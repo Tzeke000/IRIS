@@ -6,6 +6,8 @@
 # on it. Everything here is resolved to ABSOLUTE paths; a relative SCRIPT arg is resolved against the CALLER's cwd.
 #   bgjob.sh rerun8 /home/iris/IRIS/scratch/lands_1110/rerun8.sh      (a script: run with bash)
 #   bgjob.sh flyre -- bash vr.sh mp flycarmp                           (any command; runs in the caller's cwd)
+#   bgjob.sh --serial NAME SCRIPT…   (11-26) queue behind every other --serial job (one flock): lane-hungry checks
+#                                    (lands, owed suites, A/Bs, parity) run ONE AT A TIME instead of starving each other
 set -euo pipefail
 # (hfleet-1122) a locked-down helper has no user bus, so systemd-run cannot work there - and a unit it COULD start would
 # outlive the helper. Say so up front instead of a cryptic "Failed to connect to bus".
@@ -13,9 +15,11 @@ if [ -n "${IRIS_LOCKDOWN:-}" ]; then
   echo "bgjob.sh: refused inside a locked-down helper (no user bus; nothing may outlive the helper). Run the command in the FOREGROUND (it is capped by your own unit), or give Iris the exact command to run from her session." >&2
   exit 77
 fi
+SERIAL=; [ "${1:-}" = --serial ] && { SERIAL=1; shift; }
 NAME=${1:?NAME}; shift
 IRIS=/home/iris/IRIS; OUT=$IRIS/scratch/jobs/$NAME.out; mkdir -p "$IRIS/scratch/jobs"
 if [ "${1:-}" = "--" ]; then shift; CMD=("$@"); else S=$(readlink -f "$1"); shift; [ -f "$S" ] || { echo "no such script: $S"; exit 2; }; CMD=(bash "$S" "$@"); fi
+[ -n "$SERIAL" ] && CMD=(flock /data/projects/vr_iris/.iris_serial.lock "${CMD[@]}")
 systemctl --user is-active -q "iris-$NAME" && { echo "iris-$NAME is already running"; exit 1; }
 # (11-19) systemd-run does NOT inherit the caller's env: `RB_TAGS=… RB_ATTR=1 bgjob.sh …` ran a plain 27-min renderbudget and
 # `VR_PROJECT=<wt> bgjob.sh …` would have tested MAIN, not the worktree. Pass the harness knobs through (and say so).
