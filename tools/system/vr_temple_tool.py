@@ -84,6 +84,22 @@ Actions:
   spar_stop | spar_status        stop / {sparring, spar{target, thrown, target_hp…}, last{why}, charging}
   firebend move=parry | auto_parry=true|false [within_k=0.8]
                                  a fire bend the VR way (the server re-checks the pose); auto_parry = parry what's thrown at me
+ (powers9e-1128, Zeke 11-27 "every power move a player has" — each the client call a VR player's rig makes, same server checks)
+  bend  move=… | auto_parry=true|false [within_k=0.8]
+                                 a BEND of my power's element (pick the power first): fire = parry | catch | return | fhold_l |
+                                 fhold_r (hold it on my left / right hand) · water = wparry (water parry: it drops as a puddle) |
+                                 back (backwash catch: it hovers) | wash (send what I caught, along my punch, × 1.25 inside 3 s) |
+                                 hold_l | hold_r. A catch/hold needs one incoming within ~1.75 m (or arriving in the arm window).
+                                 auto_parry = I parry fireballs (fire) / water balls (water) coming at me.
+  earth move=<set> [at=[x,y,z]] [within=m until_s=6]
+                                 ANY earth move, facing at: wall | pillar | cube | disc | ball (rise in front of me) · straight
+                                 (send the rock I look at) | uppercut | explode | flick | kick | stomp | hold_left | hold_right
+                                 (on my rock) · parry (stop an incoming rock) · dash | jump (move ME). within = wait and strike it
+                                 the tick a NEW rock comes within that many metres of my feet (a parry / hold reflex). Needs earth.
+  stream element=fire|water|ice mode=jet|fist|blizzard [hand=R|L|both] target=<player> | at=[x,y,z] | dir=[x,y,z] [secs=2]
+                                 a HELD stream: fire jet / burning fist (I charge a ball 1.5 s first, like a person) · water jet
+                                 (no charge) · ice blizzard (icicle charge first; one hand) — aim a blizzard at the GROUND
+                                 (at=[x, floor, z]) and it grows an ICE PILLAR there. stream op=stop ends it early.
 Coordinates: metres, temple centre = (0,0,0), +Y up, spawn ≈ (0,0,9) facing −Z.
 """
 from __future__ import annotations
@@ -561,9 +577,13 @@ ACTION_PARAMS: dict[str, tuple[str, ...]] = {
     "sight": ("points",),
     "spar_stop": (), "spar_status": (),
     "firebend": ("move", "auto_parry", "within_k", "op"),
+    # (powers9e-1128) every player move: bends of my element, any earth set, held streams
+    "bend": ("move", "auto_parry", "within_k"), "earth": ("move", "at", "within", "until_s"),
+    "stream": ("element", "mode", "hand", "target", "at", "dir", "secs", "op"),
 }
 # tool actions that are ANOTHER body command + fixed keys (the params cross-check reads the routed command's keys)
 ACTION_ROUTES: dict[str, tuple[str, dict[str, Any]]] = {
+    "bend": ("firebend", {}), "earth": ("earthcast", {}),
     "spar_start": ("spar", {"op": "start"}), "spar_stop": ("spar", {"op": "stop"}), "spar_status": ("spar", {"op": "status"}),
 }
 # a wrong key that has an obvious right one
@@ -674,6 +694,8 @@ def _vr_temple(params: dict[str, Any], g: dict[str, Any]) -> dict[str, Any]:
                 p["dist"] = d
         if action == "cast" and not any(k in p for k in ("target", "at", "dir")):
             return {"ok": False, "error": "cast needs target=<player> (aims at their chest), at=[x,y,z] or dir=[x,y,z]"}
+        if action == "stream" and p.get("op") != "stop" and not any(k in p for k in ("target", "at", "dir")):
+            return {"ok": False, "error": "stream needs target=<player>, at=[x,y,z] or dir=[x,y,z]"}
         if action == "spar_start" and not str(p.get("target", "")).strip():
             return {"ok": False, "error": "spar_start needs target=<player>"}
         cmd, fixed = ACTION_ROUTES.get(action, (action, {}))
@@ -748,6 +770,11 @@ register_tool(
     "dist m + a clear line; stops on spar_stop, if they leave, or their HP ≤ 25 %) | spar_stop | spar_status | sight [points] "
     "(read-only: what my eye can see) | firebend move=parry | auto_parry=true|false [within_k=0.8] "
     "(a fire BEND the VR way: the pose goes to the server's recogniser; auto_parry = I parry fireballs coming at me) | "
+    "bend move=… (MY ELEMENT's bends, the VR way — fire parry|catch|return|fhold_l|fhold_r; water wparry|back|wash|hold_l|hold_r) "
+    "[auto_parry=true|false: fireballs / water balls at me] | earth move=wall|pillar|cube|disc|ball|straight|uppercut|explode|flick|"
+    "kick|stomp|hold_left|hold_right|parry|dash|jump [at=[x,y,z] to face] [within=m: strike when a new rock comes that close] | "
+    "stream element=fire|water|ice mode=jet|fist|blizzard [hand=R|L|both] target|at|dir [secs=2] (HELD: fire jet / burning fist "
+    "after a 1.5 s charge, water jet, ice blizzard — at the ground = an ICE PILLAR; op=stop) | "
     "follow name=<player> [dist=3|distance_m=3 — ANY gap 1–30 m, e.g. 1, 3.2, 5; clamped + said so outside it] [height] [look] (FOLLOW MODE: shortest way to them, out of sight too, thruster ≤24 m/s, steers "
     "round walls; stuck ⇒ teleports beside them; teleports WITH them; on=false stops; no name = status) | comm to=[names]|all|none (who hears me in-ear when out of earshot; default all) | "
     "carry allow=[names]|all|none (who may pick me up; default Zeke) | pat name=<person> (head pat) | move speed=N (thruster ≤9 m/s; any height) | "
