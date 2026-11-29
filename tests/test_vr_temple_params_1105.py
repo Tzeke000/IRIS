@@ -136,7 +136,7 @@ def test_table_matches_the_game_handler():
         assert action in keys, f"{action} is not a command my body knows"
         if action == "gun":                             # (gun reads its keys in _gun_cmd/_gun_aim/_gun_target_point)
             continue
-        game = keys[action]
+        game = keys[action] | ({"target", "at", "dir"} if action == "stream" else set())   # (9E) stream reads its aim in _cast_aim
         assert game <= set(accepted), f"{action}: the body reads {sorted(game - set(accepted))} the tool would refuse"
         rewritten = {k for (a, k) in getattr(vt, "PARAM_ALIASES", {}) if a == action}   # (follow-1110) the tool renames these
         assert set(accepted) - rewritten <= game, f"{action}: the tool accepts {sorted(set(accepted) - rewritten - game)} the body ignores"
