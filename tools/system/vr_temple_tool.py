@@ -559,7 +559,7 @@ ACTION_PARAMS: dict[str, tuple[str, ...]] = {
     "status": (), "join": (), "leave": (),
     "speak": ("text", "face"), "heard": ("n", "since", "only_attending", "speaker"),
     "state": (), "events": (), "hearing": (),
-    "move": ("to", "speed", "close", "push"),
+    "move": ("to", "speed", "close", "push", "lead", "gap", "keep_look"),   # lead = walk at THEIR pace (rig_iris bm7a)
     "look": ("at",),
     "hand": ("side", "to", "rest", "push"),
     "grab": ("side", "prop", "ranged"), "release": ("side", "throw"),
