@@ -561,18 +561,18 @@ ACTION_PARAMS: dict[str, tuple[str, ...]] = {
     "state": (), "events": (), "hearing": (),
     "move": ("to", "speed", "close", "push", "lead", "gap", "keep_look"),   # lead = walk at THEIR pace (rig_iris bm7a)
     "look": ("at",),
-    "hand": ("side", "to", "rest", "push"),
+    "hand": ("side", "to", "rest", "push", "fist", "speed"),
     "grab": ("side", "prop", "ranged"), "release": ("side", "throw"),
     "say": ("text",), "action": ("name",), "kick": ("name", "at", "prop", "j"),
     "omniscient": ("on",), "hush": ("fade_ms",), "color": ("hex", "minutes"),
     "build": ("op", "data"), "draw": ("points", "color", "width"), "chess": ("op", "from", "to"),
     "laser": ("at",), "arrow": ("at", "speed"),
-    "gun": ("op", "target", "at", "compensate", "adjust"), "power": ("pick",),
+    "gun": ("op", "target", "at", "compensate", "adjust"), "power": ("pick", "flight"),
     "follow": ("name", "dist", "distance_m", "height", "look", "on"), "comm": ("to",), "intercom": ("to",),
     "carry": ("allow",), "pat": ("name",),
-    "tp": ("name", "to"), "unstuck": (),   # batch3safety-1107: admin rescue (server-validated); lands with that deploy
+    "tp": ("name", "to", "force_rpc"), "unstuck": (),   # batch3safety-1107: admin rescue (server-validated); lands with that deploy
     # (fb8a_iriscast_1119, Zeke 11-19: "so I can practice parrying … when there's nobody else") MY CASTS — the human path
-    "cast": ("element", "size", "target", "at", "dir", "speed", "lead", "vary"),
+    "cast": ("element", "size", "target", "at", "dir", "speed", "lead", "vary", "move"),
     "spar_start": ("target", "element", "size", "every_s", "lead", "stop_hp_frac", "seed", "vary", "follow", "dist", "speed"),
     "sight": ("points",),
     "spar_stop": (), "spar_status": (),
