@@ -84,7 +84,7 @@ Actions:
   spar_stop | spar_status        stop / {sparring, spar{target, thrown, target_hp…}, last{why}, charging}
   firebend move=parry | auto_parry=true|false [within_k=0.8]
                                  a fire bend the VR way (the server re-checks the pose); auto_parry = parry what's thrown at me
-Coordinates: metres, temple centre = (0,0,0), +Y up, spawn ≈ (0,0,9) facing −Z.
+Coordinates: metres, temple centre = (0,0,800) since 9D (TempleSite.AT), +Y up, spawn ≈ (0,0,809) facing −Z.
 """
 from __future__ import annotations
 
