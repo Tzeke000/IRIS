@@ -84,6 +84,18 @@ def test_documented_carry_and_pat_reach_the_body(sent):
     assert [c["cmd"] for c in sent] == ["carry", "pat"]
 
 
+def test_every_power_move_reaches_the_body(sent):
+    # (powers9e-1128, Zeke 11-27 "every power move a player has") bend → firebend (my element's bends), earth → earthcast
+    # (any earth set), stream (held jets / fist / blizzard); a stream with nowhere to aim is refused before it is sent
+    assert vt._vr_temple({"action": "bend", "move": "wparry"}, {}) == {"ok": True}
+    assert vt._vr_temple({"action": "earth", "move": "wall", "at": [0, 1, -5]}, {}) == {"ok": True}
+    assert vt._vr_temple({"action": "stream", "element": "fire", "mode": "jet", "dir": [0, 0, -1]}, {}) == {"ok": True}
+    assert vt._vr_temple({"action": "stream", "op": "stop"}, {}) == {"ok": True}
+    assert vt._vr_temple({"action": "stream", "element": "water", "mode": "jet"}, {})["ok"] is False
+    assert [c["cmd"] for c in sent] == ["firebend", "earthcast", "stream", "stream"]
+    assert sent[0]["move"] == "wparry" and sent[1]["move"] == "wall"
+
+
 def _game_keys(src: str) -> dict:
     lines = src.split("\n")
     start = next(i for i, ln in enumerate(lines) if ln.startswith("func _handle("))
