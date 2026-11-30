@@ -120,7 +120,7 @@ RULES
 : >> "$OUT/$NAME.inbox"   # exists from the start, so `cat` never errors; old lines from a previous run stay as history
 cat >> "$OUT/$NAME.prompt.md" <<INBOX
 YOUR INBOX (11-06: Iris could not reach a running helper): Iris may send you corrections/new info while you work, via
-\`helper.sh tell $NAME "..."\` -> appended to $OUT/$NAME.inbox (one timestamped line each). CHECK IT between steps
+\`helper.sh tell $NAME "..."\` -> appended to $OUT/$NAME.inbox (one timestamped line each). CHECK IT after EVERY commit and EVERY suite/test run (11-30: a PRIORITY note sat unread 18 min — 'between steps' was read as 'at the start')
 (\`cat $OUT/$NAME.inbox\`; lines timestamped before your start ($(date '+%Y-%m-%d %H:%M:%S %Z')) are from an older run - ignore
 those), ACT on every new line (it outranks this prompt where they conflict), and say in your report what you did with each.
 INBOX
