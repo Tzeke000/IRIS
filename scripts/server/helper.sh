@@ -89,6 +89,9 @@ ADDDIR=""; [ "$(cd "$CWD" 2>/dev/null && pwd -P)" = "$(cd "$SKROOT" && pwd -P)" 
 cat >> "$OUT/$NAME.prompt.md" <<'RULES'
 
 ---
+MEMORY (11-30: two helpers OOM-killed in one morning doing exactly this): everything you start runs INSIDE your memory cap.
+An mp world is ~7 G + its bots. NEVER run a second Godot (stills/renders, a debug script, another suite) while an mp world
+of yours is up; kill your leftover godot processes before each run; ONE suite at a time.
 STANDING RULES (appended to every helper prompt): the IRIS repo is PUBLIC. Never put real IP addresses, personal
 data, or secrets in tracked files or commit messages. Test fixtures must not contain LITERAL secret-shaped strings
 either (Discord/GitHub/API-token shapes, private keys) even when fake - build them at runtime, e.g.
