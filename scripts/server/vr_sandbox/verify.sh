@@ -47,17 +47,20 @@ echo "== 3. probe as irisvr under the same sandbox + the real firewall (a twin; 
 
 echo "== 4. it still WORKS"
 st=$(python3 -I -c '
-import json,socket
-s=socket.create_connection(("localhost",7790),timeout=3); s.sendall(b"{\"cmd\":\"state\"}\n"); b=b""
-while not b.endswith(b"\n"): b+=s.recv(65536)
-d=json.loads(b); print(d.get("ok"), d.get("online"), len(d.get("people") or []))' 2>/dev/null)
+import json,os,socket
+s=socket.create_connection(("localhost",7790),timeout=3); f=s.makefile()
+t=os.path.expanduser("~/.config/iris/vr_ctl_token")
+if os.path.exists(t): s.sendall(open(t,"rb").read().strip()+b"\n"); f.readline()
+s.sendall(b"{\"cmd\":\"state\"}\n"); d=json.loads(f.readline()); print(d.get("ok"), d.get("online"), len(d.get("people") or []))' 2>/dev/null)
 set -- $st
 [ "${1:-}" = True ] && pass "control socket answers" || fail "control socket: ${st:-no answer}"
 [ "${2:-}" = True ] && pass "online in the temple (reached the temple server through the sandbox)" || fail "NOT online in the temple"
 python3 -I -c '
-import json,socket
-s=socket.create_connection(("localhost",7790),timeout=3); s.sendall(b"{\"cmd\":\"hearing\"}\n"); b=b""
-while not b.endswith(b"\n"): b+=s.recv(65536)
+import json,os,socket
+s=socket.create_connection(("localhost",7790),timeout=3); f=s.makefile()
+t=os.path.expanduser("~/.config/iris/vr_ctl_token")
+if os.path.exists(t): s.sendall(open(t,"rb").read().strip()+b"\n"); f.readline()
+s.sendall(b"{\"cmd\":\"hearing\"}\n"); b=f.readline().encode()
 print(json.dumps(json.loads(b))[:300])' 2>/dev/null | grep -q '/data/irisvr/hear' && pass "bot's ears spool to /data/irisvr/hear" || echo "INFO  couldn't confirm the spool dir via {cmd:hearing} (journal: $(sudo journalctl -u $U -o cat --no-pager | grep -m1 -o '\[hear\] ears ready (spool [^,]*'))"
 [ "$(systemctl --user is-active iris-vr-hear)" = active ] && pass "my ears service (iris-vr-hear) active" || fail "iris-vr-hear $(systemctl --user is-active iris-vr-hear)"
 [ -L /tmp/iris_vr_voice ] && [ "$(readlink /tmp/iris_vr_voice)" = /data/irisvr/voice ] && pass "/tmp/iris_vr_voice → /data/irisvr/voice (my speech reaches the bot)" || fail "/tmp/iris_vr_voice is not the link"

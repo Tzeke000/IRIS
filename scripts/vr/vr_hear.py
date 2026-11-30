@@ -467,15 +467,13 @@ class VRBackchannel:
 
     def _ctl_send(self, req: dict) -> dict:
         import socket
-        with socket.create_connection(self.CTL, timeout=2.0) as so:
+        tok = os.path.expanduser("~/.config/iris/vr_ctl_token")   # (9HF3-3) the body's control-socket token, first line
+        with socket.create_connection(self.CTL, timeout=2.0) as so, so.makefile("rb") as f:
+            if os.path.exists(tok):
+                so.sendall(open(tok, "rb").read().strip() + b"\n")
+                f.readline()                                     # {"auth": true} (an older body: "bad json") — skipped
             so.sendall((json.dumps(req) + "\n").encode())
-            buf = b""
-            while not buf.endswith(b"\n"):
-                ch = so.recv(65536)
-                if not ch:
-                    break
-                buf += ch
-        return json.loads(buf.decode() or "{}")
+            return json.loads(f.readline().decode() or "{}")
 
 
 

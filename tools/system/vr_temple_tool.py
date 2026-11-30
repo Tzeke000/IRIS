@@ -116,16 +116,17 @@ _ADDR = ("localhost", 7790)
 _UNIT = "iris-vr-presence.service"
 
 
+# (9HF3-3) my body's control socket wants this token as the first line (vr_sandbox/ctl_token.sh makes it)
+_TOKEN = os.path.expanduser("~/.config/iris/vr_ctl_token")
+
+
 def _send(req: dict[str, Any], timeout: float = 4.0) -> dict[str, Any]:
-    with socket.create_connection(_ADDR, timeout=timeout) as s:
+    with socket.create_connection(_ADDR, timeout=timeout) as s, s.makefile("rb") as f:
+        if os.path.exists(_TOKEN):   # one reply line ({"auth": true}; an older body: "bad json") — skipped
+            s.sendall(open(_TOKEN, "rb").read().strip() + b"\n")
+            f.readline()
         s.sendall((json.dumps(req) + "\n").encode())
-        buf = b""
-        while not buf.endswith(b"\n"):
-            chunk = s.recv(65536)
-            if not chunk:
-                break
-            buf += chunk
-    return json.loads(buf.decode() or "{}")
+        return json.loads(f.readline().decode() or "{}")
 
 
 _VOICE_DIR = "/tmp/iris_vr_voice"

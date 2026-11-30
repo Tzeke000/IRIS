@@ -75,6 +75,7 @@ if [ $DRY = 0 ]; then
     | sudo tee /etc/systemd/system/$U.d/temple.conf >/dev/null
   sudo chmod 0640 /etc/systemd/system/$U.d/temple.conf
 else echo "[dry-run] write /etc/irisvr/invite, /etc/irisvr/egress.env, /etc/systemd/system/$U.d/temple.conf"; fi
+"$HERE/ctl_token.sh" --files-only $([ $DRY = 1 ] && echo --dry-run)   # (9HF3-3) the control socket's token → /etc/irisvr/ctl_token
 
 # ---------------------------------------------------------------- 4. egress firewall
 step "4. per-uid egress firewall (udp → temple:7777 + control-socket replies; nothing else)"
@@ -133,10 +134,11 @@ ok=0
 for i in $(seq 1 90); do
   sleep 1
   st=$(python3 -I -c '
-import json,socket
-s=socket.create_connection(("localhost",7790),timeout=2); s.sendall(b"{\"cmd\":\"state\"}\n"); b=b""
-while not b.endswith(b"\n"): b+=s.recv(65536)
-print(json.loads(b).get("online"))' 2>/dev/null || true)
+import json,os,socket
+s=socket.create_connection(("localhost",7790),timeout=2); f=s.makefile()
+t=os.path.expanduser("~/.config/iris/vr_ctl_token")
+if os.path.exists(t): s.sendall(open(t,"rb").read().strip()+b"\n"); f.readline()
+s.sendall(b"{\"cmd\":\"state\"}\n"); print(json.loads(f.readline()).get("online"))' 2>/dev/null || true)
   [ "$st" = True ] && { ok=1; echo "  joined the temple after ${i}s ✓"; break; }
 done
 if [ $ok = 0 ]; then

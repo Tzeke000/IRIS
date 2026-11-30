@@ -29,8 +29,10 @@ Environment=IRIS_HEARD_PATH=/data/irisvr/gestures/gestures.jsonl
 Environment=IRIS_MOOD_FILE=/data/irisvr/in/iris_mood.json
 Environment=IRIS_BOT_STRENGTH=iris
 LoadCredential=invite:/etc/irisvr/invite
+# (9HF3-3) my control socket wants this token first; its source is ~iris/.config/iris/vr_ctl_token (ctl_token.sh)
+LoadCredential=ctl_token:/etc/irisvr/ctl_token
 # ${TEMPLE_HOST} comes from the drop-in; ${CREDENTIALS_DIRECTORY} = this unit's credentials (systemd 249 has no %d)
-ExecStart=/data/projects/vr_iris/bot/LUMENServer.x86_64 --headless -- --bot --join=${TEMPLE_HOST}:7777 --code-file=${CREDENTIALS_DIRECTORY}/invite
+ExecStart=/data/projects/vr_iris/bot/LUMENServer.x86_64 --headless -- --bot --join=${TEMPLE_HOST}:7777 --code-file=${CREDENTIALS_DIRECTORY}/invite --ctl-token-file=${CREDENTIALS_DIRECTORY}/ctl_token
 Restart=on-failure
 RestartSec=15
 Nice=5

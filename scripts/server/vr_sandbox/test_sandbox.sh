@@ -9,7 +9,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/lib.sh"
 BOT=/data/projects/vr_iris/bot/LUMENServer.x86_64
 FW=0; [ "${1:-}" = --with-firewall ] && { FW=1; shift; }
 SECS=${1:-60}; shift || true
-U=iris-vr-sandbox-test; PORT=17790
+U=iris-vr-sandbox-test; PORT=17790   # (9HF3-3) the throwaway copy runs IRIS_CTL_OPEN=1: no token (its own ctl port, no --join)
 T=$(mktemp -d /data/sandbox/irisvr_test.XXXX); mkdir -p "$T"/{hear,gestures,in,voice}; chmod -R 777 "$T"
 trap 'sudo systemctl stop $U 2>/dev/null; sudo systemctl reset-failed $U 2>/dev/null; rm -rf "$T"; [ $FW = 1 ] && sudo "$HERE/egress_rules.sh" remove $(id -u nobody) x IRIS_VR_TEST' EXIT
 who=(-p DynamicUser=yes -p StateDirectory=$U -p Environment=HOME=/var/lib/$U -p WorkingDirectory=/var/lib/$U)
@@ -23,6 +23,7 @@ sudo systemctl stop $U 2>/dev/null; sudo systemctl reset-failed $U 2>/dev/null
 SINCE=$(date '+%Y-%m-%d %H:%M:%S')
 sudo systemd-run --quiet --unit=$U "${who[@]}" -p Nice=5 \
   -p Environment=IRIS_VR_HEAR_DIR=/data/irisvr/hear -p Environment=IRIS_HEARD_PATH=/data/irisvr/gestures/gestures.jsonl \
+  -p Environment=IRIS_CTL_OPEN=1 \
   "${PROPS[@]}" "$@" \
   $BOT --headless -- --bot --hear=on --ctl-port=$PORT || { echo "systemd-run failed"; exit 1; }
 ok=0
