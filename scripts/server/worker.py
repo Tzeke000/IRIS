@@ -710,7 +710,9 @@ _SECRET_PATHS = ["~/.iris_private.env", "~/IRIS/config/private.local.json", "~/.
                  "~/.config/iris/secrets", "~/.anki_vector", "~/.config/gh", "~/.git-credentials",
                  # (hfleet-1122) were READABLE by helpers: the orb token opens :5876 (chat, speak, shutdown); the Blender
                  # MCP keys; the backup age IDENTITY (decrypts every backup). No helper needs any of them.
-                 "~/.config/iris/orb_token", "~/.config/iris/blender_keys.env", "~/.config/iris/backup_age_identity.age"]
+                 "~/.config/iris/orb_token", "~/.config/iris/blender_keys.env", "~/.config/iris/backup_age_identity.age",
+                 # 11-30: the 1-year CC token file + its environment.d copy (helpers get it only as their own env var)
+                 "~/.iris_auth", "~/.config/environment.d"]
 # (hfleet-1122, Iris 11-22) THE LIVE REPO IS IRIS'S RUNNING BODY: a helper ran `git checkout -b` in ~/IRIS. Read-only
 # HEAD alone is NOT a guard (tested: `git checkout other` rewrites the WORKING TREE first, then fails on HEAD — leaving the
 # other branch's files under a running runtime). So for helpers the live tree is READ-ONLY except the data dirs they

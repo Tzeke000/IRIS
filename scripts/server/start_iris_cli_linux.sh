@@ -20,6 +20,8 @@ flock -n 9 || { echo "another launcher holds $LOCK - standing down"; exit 10; }
 pkill -u "$(id -u)" -f "$ROOT/iris_runtime.py" 2>/dev/null
 for p in 5876; do fuser -k -n tcp "$p" >/dev/null 2>&1; done
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"
+# 11-30: 1-year token from `claude setup-token` (the browser login expired 12-02..05); tmux does not carry the user manager env
+[ -r "$HOME/.iris_auth/token" ] && export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$HOME/.iris_auth/token")"
 MSG_FILE="$ROOT/scripts/iris_cold_wake_msg.local.txt"
 if [ -s "$MSG_FILE" ]; then MSG="$(cat "$MSG_FILE")"; else MSG="Read the memories you need to (MEMORY.md CORE and the READ FIRST handoff)."; fi
 # answer the two development-channel confirmation prompts, as winpty did on the tower
