@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# helper_shims/pkill + killall (hkill-1201) — a helper's `pkill -u iris -x godot` (gunhf_1201, 12-01 01:02) killed IRIS's own xr/renderbudget
+# client mid-run: the suite then timed out at 2100 s with every later vantage "no perf line" and looked like a game hang for an hour.
+# A kill BY NAME of a shared engine/runtime process reaches every lane, every other helper and Iris's jobs ⇒ REFUSED here: godot, monado,
+# LUMEN*, vrlane-*, python, node, claude, iris_*. Kill your OWN processes BY PID (`kill <pid>` / `kill $!`). Narrow kills pass through:
+# `-P <ppid>` (children of a pid you own) and patterns that name none of those (the harness's own test tokens, e.g. test_quietbox).
+# In a lane, lane.sh's own pgrep/pkill (pid-namespaced) is first on PATH and never reaches this shim. Override (Iris only): IRIS_KILL_SHIM_OFF=1.
+n=$(basename "$0")
+[ "${IRIS_KILL_SHIM_OFF:-}" = 1 ] && exec "/usr/bin/$n" "$@"
+for a in "$@"; do [ "$a" = -P ] || [[ "$a" == --parent* ]] && exec "/usr/bin/$n" "$@"; done
+for a in "$@"; do
+	if [[ "$a" != -* ]] && [[ "$a" =~ (godot|monado|LUMEN|vrlane|python|node|claude|iris_) ]]; then
+		echo "✗ $n '$a' REFUSED in a helper (hkill-1201): a name kill of a shared process hits other helpers' and Iris's runs (12-01 a pkill godot killed Iris's xr/renderbudget). Kill ONLY your own processes BY PID: kill <pid>." >&2
+		exit 2
+	fi
+done
+exec "/usr/bin/$n" "$@"
