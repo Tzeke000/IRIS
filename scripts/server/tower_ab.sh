@@ -28,7 +28,7 @@ J=/home/iris/IRIS/scratch/jobs/$NAME.sh
   echo "  for s in$(printf ' "%s"' "$@"); do for i in \$(seq 1 \$N); do"
   echo '    [ "$(date +%H%M)" -ge "$STOP" ] && { echo "STOP $STOP"; break 3; }'
   echo '    echo "== $1 $s #$i $(date +%H:%M)"'
-  echo '    timeout 2400 bash $TL run --lane 1 --mem 12 $s </dev/null 2>&1 | grep -E "^(✓|✗)|^FAIL|SCRIPT ERROR|REFUSED" | head -5'
+  echo '    timeout 2400 bash $TL run --lane 1 $s </dev/null 2>&1 | grep -E "^(✓|✗)|^FAIL|SCRIPT ERROR|REFUSED" | head -5'
   echo '  done; done'
   echo 'done; echo "DONE $(date +%H:%M)"'
 } > $J
