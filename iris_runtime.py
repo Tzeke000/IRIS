@@ -4484,6 +4484,7 @@ def _iris_video_capture_loop(g: dict[str, Any]) -> None:
             prev_pid = g.get("_recognized_person_id") or "unknown"
             prev_face_count = len(g.get("_face_results") or [])
             g["_face_results"] = results
+            g["_face_results_ts"] = time.time()   # (12-03) freshness for readers (inner monologue)
             if results:
                 best = max(results, key=lambda r: float(r.get("confidence") or 0.0))
                 g["_recognized_person_id"] = str(best.get("person_id") or "unknown")

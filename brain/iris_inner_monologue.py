@@ -334,7 +334,9 @@ def _build_prompt(g: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         pass
 
     # Perception
-    face_present = bool(g.get("_face_results"))
+    # (12-03) only a FRESH face counts: when the eyes park at night the camera stops writing and the last result lingered —
+    # three reflections at 00:16/02:12/04:07 said "Zeke is at the screen, smiling" with the eyes parked since 22:30.
+    face_present = bool(g.get("_face_results")) and time.time() - float(g.get("_face_results_ts") or 0.0) < 30.0
     expression = str(g.get("_current_expression") or "neutral")
     attention = str(g.get("_attention_state") or "")
 

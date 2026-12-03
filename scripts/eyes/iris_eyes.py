@@ -266,6 +266,7 @@ class Eyes:
         eng = self.g.get("_insight_face")
         res = eng.analyze_frame(frame) if eng is not None else []
         self.g["_face_results"] = res
+        self.g["_face_results_ts"] = time.time()   # (12-03) freshness for readers (inner monologue)
         best = max(res, key=lambda r: r.get("confidence") or 0.0) if res else None
         pid = str(best.get("person_id") or "unknown") if best else "unknown"
         self._publish("faces", seq, cts, t0, res)

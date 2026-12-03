@@ -118,6 +118,7 @@ def _video_frame_capture_thread(g: dict[str, Any]) -> None:
                         try:
                             face_results = insight.analyze_frame(frame)
                             g["_face_results"] = face_results
+                            g["_face_results_ts"] = time.time()   # (12-03) readers gate on freshness: a parked camera stops writing, the last face must not linger
                             if face_results:
                                 best = max(face_results, key=lambda r: float(r.get("confidence") or 0.0))
                                 pid = str(best.get("person_id") or "unknown")
