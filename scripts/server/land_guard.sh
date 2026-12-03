@@ -4,6 +4,10 @@
 # writes no FAIL line and the only FAIL was allowlisted). Rules: a GREEN land passes; a RED land passes ONLY if it has FAIL lines and
 # every one matches ALLOW (verified pre-existing reds) AND no suite CRASHED / was KILLED / printed no PASS/FAIL.
 OUT=${1:?land output file}; ALLOW=${2:-'^$^'}
+# (12-03) every ALLOW alternative must NAME a failure (≥ 12 chars of its text) — bare check ids like "T1 " or "D1 " matched unrelated
+# suites' checks twice on 12-03 (T1 = 4 different checks). A loose allowlist is refused, not silently trusted.
+SHORT=$(echo "$ALLOW" | sed 's/^\^FAIL (//; s/)$//' | tr '|' '\n' | awk 'length($0) < 12' | head -3)
+[ -n "$SHORT" ] && [ "$ALLOW" != '^$^' ] && { echo "land_guard: ALLOW entries too short to name one failure: $(echo $SHORT | tr '\n' ' ')— STOP"; exit 4; }
 L=$(grep '^LAND' "$OUT" | tail -1); [ -z "$L" ] && { echo "land_guard: NO LAND LINE — STOP"; tail -15 "$OUT"; exit 5; }
 echo "$L" | grep -q ' RED ' || exit 0
 LOG=$(echo "$L" | grep -o 'log [^ ]*' | cut -d' ' -f2)
