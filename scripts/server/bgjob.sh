@@ -18,7 +18,10 @@ fi
 SERIAL=; [ "${1:-}" = --serial ] && { SERIAL=1; shift; }
 NAME=${1:?NAME}; shift
 IRIS=/home/iris/IRIS; OUT=$IRIS/scratch/jobs/$NAME.out; mkdir -p "$IRIS/scratch/jobs"
-if [ "${1:-}" = "--" ]; then shift; CMD=("$@"); else S=$(readlink -f "$1"); shift; [ -f "$S" ] || { echo "no such script: $S"; exit 2; }; CMD=(bash "$S" "$@"); fi
+if [ "${1:-}" = "--" ]; then shift; CMD=("$@"); else S=$(readlink -f "$1"); shift; [ -f "$S" ] || { echo "no such script: $S"; exit 2; }
+  # (12-03) run a PRIVATE SNAPSHOT: bash reads a script as it runs, so editing the original mid-run (done twice on 12-03: abC2web, shipF)
+  # makes the running job execute half-old/half-new bytes. Now the original is free to edit; only the snapshot runs.
+  SNAP="$IRIS/scratch/jobs/.run/$NAME.$(date +%s).sh"; mkdir -p "$(dirname "$SNAP")"; cp "$S" "$SNAP"; CMD=(bash "$SNAP" "$@"); fi
 [ -n "$SERIAL" ] && CMD=(flock /data/projects/vr_iris/.iris_serial.lock "${CMD[@]}")
 systemctl --user is-active -q "iris-$NAME" && { echo "iris-$NAME is already running"; exit 1; }
 # (11-19) systemd-run does NOT inherit the caller's env: `RB_TAGS=… RB_ATTR=1 bgjob.sh …` ran a plain 27-min renderbudget and
