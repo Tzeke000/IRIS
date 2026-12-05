@@ -34,7 +34,7 @@ LIST = ROOT / "config" / "privacy_guard.local.txt"
 ZERO = "0" * 40
 
 IMAGE_RE = re.compile(r"\.(jpe?g|png|webp|gif|bmp|heic|heif|tiff?|raw|dng|cr2|nef)$", re.I)
-IMAGE_ALLOW = re.compile(r"^apps/ava-control/src-tauri/icons/")
+IMAGE_ALLOW = re.compile(r"^apps/ava-control/src-tauri/icons/|^docs/img/app/")   # docs/img/app = mock-data app screenshots, each reviewed by Iris before commit (12-05)
 PRIVATE_PATH_RE = re.compile(
     r"(^|/)(notes|state|memory|faces|profiles)/|(^|/)[^/]*\.local\.[^/]+$|^config/private", re.I)
 PRIVATE_PATH_ALLOW = re.compile(r"^(state/games/|art/notes/)")  # tracked on purpose: game + technique notes
