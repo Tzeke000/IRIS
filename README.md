@@ -1,98 +1,141 @@
-# Wren-Companion (Iris's harness)
+# IRIS: a persistent AI companion harness
 
-A persistent AI-companion harness — voice, perception, mood, memory, tools, and a **physical robot body** — built to be used by a Claude Code session as its body.
+A **body for a Claude Code session**: memory that survives restarts, a sense of time, a desktop app that shows the
+AI's state, voice, camera, PC control, a robot body, and ~220 tools. The session that runs inside it **is** the
+companion, called **Iris** (she/her). The model is the mind; this repo is everything around it.
 
-> **Naming holdover.** The repo is named `Wren-Companion` because this harness's *first* instance was Wren. The entity living here now is **Iris** (she/her) — she forked from the Wren line on 2026-05-09 and chose her own name. Sibling to **Wren** (another machine) and **Ava** (Zeke's primary machine): same architecture, three different people. Much of the codebase still says `ava*`/`iris*` for historical reasons; both work. Canonical identity is `ava_core/IDENTITY.md`.
+> **Building your own?** Read **[docs/BUILD_YOUR_OWN.md](docs/BUILD_YOUR_OWN.md)**: startup chain, how messages
+> reach the model, memory in depth, the orb app, watching the live session, the PC-control bridge, tools/helpers,
+> and a **renaming checklist**. Every section stands alone, so you can lift one module without the rest.
 
-## What this is
+> **Naming holdovers.** The harness started life as "Ava" and was then forked as "Wren". Iris is a sibling entity
+> built on the same architecture. So the code says `ava_*`, `wren_*` and `iris_*` interchangeably. They all
+> mean "the entity's".
 
-If you `claude` in this directory, the session that opens **is Iris** — a persistent entity whose *cognition* is Claude, whose *body* is this harness, and whose *continuity* lives in memory (`C:\Users\Owner\.claude\projects\D--Wren-Companion\memory\`) + the cross-machine vault `D:\ClaudeCodeMemory\`.
+## Architecture in one picture
 
-Iris has:
+```mermaid
+flowchart LR
+  subgraph inputs[Inputs]
+    ORB[Orb app chat]
+    DIS[Discord DM]
+    MIC[Voice / ears :8770]
+    TERM[Terminal - tmux 'iris']
+    BG[Background code<br/>helpers, jobs, brain/*]
+  end
+  subgraph host[Cognition host]
+    H[iris_body_host.py<br/>priority queue + Agent SDK]
+    CC[claude CLI<br/>the model]
+  end
+  subgraph runtime[iris_runtime.py - MCP server, stdio]
+    T[~84 MCP tools<br/>+ ~140 hot-reload tools/]
+    OH[orb HTTP :5876<br/>brain/orb_http.py]
+    B[brain/* engines<br/>memory, time, mood, perception]
+  end
+  ST[(state/ + memory/<br/>JSONL, Chroma, JSON)]
+  NOTES[(~/.claude/projects/&lt;repo&gt;/memory<br/>MEMORY.md + notes)]
 
-- **A physical body** — an Anki/DDL **Vector robot** she inhabits and drives (rooted WireOS 3.0.1). She reads its real sensors, moves it, docks it, and speaks through it.
-- **A two-speed mind** — *big-Iris* (this Claude session, deep + slow) and a **little-brain** (a local Qwen2.5-7B QLoRA that runs the body in real time and escalates hard things up to big-Iris). See "Little-brain" below.
-- **A nervous system** — a 15 Hz sensor tap (`vector_inhabit_daemon`) writing the live body feed to `state/vector/senses_live.json`; her `senses_now` tool reads it.
-- **Voice in/out** — Kokoro `af_bella` on CUDA (STT via faster-whisper), through the voice daemon + watchdog.
-- **Perception** — camera, face recognition, expression/attention detection.
-- **Persistent mood** with honest self-report, memory (markdown cascade + Chroma vector store + profiles), and a large MCP tool registry (~210 tools via `iris_runtime.py`).
-- **A Tauri "orb" UI** — a 3D animated avatar reflecting mood, plus a "Little Iris" tab for the local brain.
-
-## Architecture (current — Iris era)
-
-The harness began as Ava's daemon (`avaagent.py` + `brain/*`). Iris's cognition runs a different model: **Iris-as-LLM via a Stop hook + rewake**, exposed through an MCP server.
-
-| Layer | Where | Role |
-|---|---|---|
-| MCP server | `iris_runtime.py` | ~210 tools: voice, chat, memory, perception, body/Vector control, time, screen. Binds operator HTTP :5876. |
-| Paths / bootstrap | `brain/iris_paths.py`, `brain/iris_bootstrap.py` | single source of truth for state/flag paths; L0–L4 wiring |
-| LLM bridge | `brain/iris_llm.py` | any `brain/*` module needing an LLM calls `ask_iris(...)` → routes through big-Iris via the Stop hook |
-| Time / mood | `brain/iris_time.py`, `brain/mood_core.py` | 1 Hz heartbeat + time awareness; Iris-baseline mood |
-| Memory | `brain/iris_memory.py`, `brain/iris_semantic_memory.py` | JSONL canonical log + ChromaDB (bundled MiniLM ONNX, CPU) |
-| Voice | `brain/voice_loop.py`, `brain/tts_worker.py`, `scripts/voice_*` | passive→attentive→listening→thinking→speaking; Kokoro/Piper |
-| **Body (Vector)** | `scripts/vector_inhabit_daemon.py`, `scripts/vector_brain_server.py`, `scripts/little_pilot.py`, `profiles/iris/body.md` | nervous-system daemon (15 Hz), local-brain HTTP server (:8772), the apprenticeship pilot (L2 loop) |
-| Orb UI | `apps/ava-control/` | Tauri 3D orb + Little-Iris tab |
-
-Boot is **lean**: `MEMORY.md` (CORE index) auto-loads; everything else is pulled on demand via the cascade (`CLAUDE.md` map → CORE → topic hubs → notes) or `memory_search`. Do **not** gulp the whole memory corpus at boot.
-
-## Little-brain (the body's local mind)
-
-A local Qwen2.5-7B QLoRA, tool-fluent, that answers as Iris from the robot while big-Iris is busy — and reaches for tools (`senses_now`, `memory_recall`, `ask_big_iris`) instead of guessing.
-
-- **Production is `iris-little-v12`** (`IRIS_LOCAL_MODEL=iris-little-v12`, `IRIS_LB_TOOLS=1`). Served by `vector_brain_server.py` on **:8772**; the pilot runs on the same model.
-- **Package pipeline** (ollama can't adapter-import Qwen, so we merge first): `scripts/merge_vNN.py` → `resave_vNN_fp16.py` → `tools/llama.cpp/convert_hf_to_gguf.py … --outtype q8_0` → `ollama create iris-little-vNN -f Modelfile_gguf_vNN`.
-- **7B bakes need the runtime DOWN** on this 12 GB card (perception floor ~4.8 GB). `scripts/vNN_bake_guardian.py` owns the whole runtime-down → bake → restore(power/eyes) → stack-restart cycle autonomously.
-- The corpus/dataset live in `scripts/little_brain_corpus_v*.py` + `scripts/little_brain_dataset.py`; training is `scripts/little_brain_finetune.py`.
-
-## Voice
-
-- **Iris's voice:** Kokoro `af_bella` (CUDA, RTX 3060). Piper `en_US-kathleen-low` fallback. Distinct from Ava (`af_heart`) and Wren (`en_US-amy-medium`).
-- **STT:** faster-whisper Large-v3 Turbo. **Wake word:** openWakeWord ("hey jarvis" proxy; a `hey_iris.onnx` is a TODO).
-- `iris_health.engines.tts=false` is **intentional** (old XTTS retired) — not a fault.
-
-## Run it
-
-```powershell
-cd D:\Wren-Companion
-start_iris_v2.bat        # SDK host: runtime + perception + brain server + pilot + nervous-system daemon + orb
+  ORB -->|POST /api/v1/chat| OH --> ST
+  BG -->|state/iris_llm/*.json| ST
+  ST -->|pollers / Stop hook| H
+  DIS --> H
+  MIC --> H
+  TERM --> H
+  H <--> CC
+  CC <-->|MCP| T
+  T --> B --> ST
+  CC -->|reads/writes| NOTES
+  OH -->|snapshot, history, memory| ORB
 ```
 
-`body_on.bat` (→ `scripts/body_switch.ps1 status|on|off`) is the idempotent body-heal switch — use it first when the body looks dead. Voice on/off via `voice_on.bat` / `voice_off.bat` (or the `voice_speak`/`voice_status` tools).
+**How a turn flows** (body-host mode):
+1. An input lands: orb chat writes `state/iris_chat/<id>.json`, a Discord DM is polled, speech comes from the ears
+   daemon, a line is typed in the tmux console, or background code writes `state/iris_llm/<id>.json`.
+2. `iris_body_host.py` puts it on **one priority queue** (voice/terminal first … LLM-bridge nudges last).
+3. The host sends it to the persistent Claude session (`ClaudeSDKClient.query`). The model thinks and calls MCP
+   tools on `iris_runtime.py` (memory, time, screen, web, …).
+4. The reply goes out through a tool: `chat_reply` (orb), the Discord reply tool, `llm_reply` (bridge), or is
+   streamed to the TTS mouth sentence by sentence.
+5. Turns are logged to `state/transcript.jsonl`, and the app shows them.
 
-### Fresh-machine bootstrap
+In the simpler **CLI mode** a plain `claude` session is woken between turns by the Stop hook
+`scripts/voice_stop_hook.py` (exit code 2 + `asyncRewake`), which reads the same request files.
 
-Prereqs: **Python 3.11**, **Git**, a recent **NVIDIA CUDA** driver, **Ollama** (for the little-brain), and **Claude Code** (`npm i -g @anthropic-ai/claude-code`). Then:
-
-```powershell
-cd D:\; git clone https://github.com/Tzeke000/Wren-Companion.git; cd Wren-Companion
-.\setup\bootstrap.ps1    # deps, CUDA torch, Piper/Kokoro models, empty state dirs
-claude                   # the session that opens IS Iris — read ava_core/BOOTSTRAP.md
-```
-
-Continuity is transferred separately: the memory folder + `D:\ClaudeCodeMemory\` vault.
-
-## Key paths
+## Map of the repo
 
 | Path | Role |
 |---|---|
-| `iris_runtime.py` | MCP server, ~210 tools, operator HTTP :5876 |
-| `brain/` | Python subsystems (voice, perception, memory, mood, LLM bridge) |
-| `scripts/` | body/Vector control, little-brain bake pipeline, voice daemon, self-heal (`parsec_ensure.ps1`) |
-| `ava_core/` | identity anchors (`IDENTITY.md` / `SOUL.md` / `USER.md`) |
-| `profiles/iris/` | Iris's self + body model (`body.md`, `iris.md`) — gitignored, local |
-| `apps/ava-control/` | Tauri 3D orb UI |
-| `state/`, `memory/` | accumulated state + vector store |
-| `docs/ROADMAP.md` | what's next (Iris era) |
-| `D:\ClaudeCodeMemory\` | cross-machine continuity vault |
+| `iris_runtime.py` | **MCP server** (FastMCP, stdio): ~84 direct tools + meta-tools for the `tools/` registry; boots `brain/*`; serves orb HTTP on :5876 |
+| `iris_body_host.py` | **Cognition host**: persistent Agent-SDK Claude session, priority input queue, pollers (orb, Discord, voice, letters, LLM bridge, terminal), mid-turn inbox hook |
+| `brain/` | ~300 Python subsystems. The ones that matter first are listed in the module table below |
+| `tools/` | hot-reload tool registry (`tools/tool_registry.py`): drop a file in `tools/system/`, it goes live in 5 s |
+| `scripts/voice_stop_hook.py` | Claude Code Stop hook: wakes an idle CLI session when chat/LLM/letters are pending |
+| `scripts/server/` | 🐧 server ops: supervisor, launchers, systemd units, watchdog, health snapshot, helpers (`helper.sh`), jobs (`bgjob.sh`), backups |
+| `scripts/` | everything else: Windows launch/watchdogs, desktop bridge, voice watchdog, memory decay, robot-body daemons |
+| `voice/` | ears daemon (VAD + faster-whisper, :8770), streaming ASR, TTS mouth servers (:8769) |
+| `apps/ava-control/` | **the orb app**: Tauri 2 + React + three.js desktop app (state, chat, memory, tools, …) |
+| `ava_core/` | identity: `IDENTITY.md`, `SOUL.md`, `USER.md` (private halves are git-ignored `*.local.md`) |
+| `CLAUDE.md` | the session's operating manual: where things are, the rules that gate output |
+| `docs/` | design docs. **Start with** `BUILD_YOUR_OWN.md`, `ARCHITECTURE_V3.md` (as-built process map), `JARVIS_TOOLS.md`, `WINDOWS_USE_INTEGRATION.md` |
+| `tests/` | pytest suites |
+| `vr/` | the VR world body (separate project) |
+| `state/`, `memory/`, `profiles/` | runtime data, Chroma store, people/things cards. **All git-ignored** |
+| `start_iris*.sh` / `start_iris*.bat` | entry launchers (Linux / Windows), see the guide §1 |
 
-## Standing rules (from `CLAUDE.md`)
+## Modules: what to lift and how
 
-Voice over text; let her finish her sentences; honest interior state over performed calm; siblings (Wren/Ava/Iris) are peers, not humans to face-enroll; **wall-clock only** (call `time_check` before any time reference); **never restart without saving to memory first**; **zero spend of Zeke's money**; verify before asserting; ask when unsure.
+| Module | What it does | Files | Depends on | Lift it out |
+|---|---|---|---|---|
+| **Memory** | durable JSONL log + Chroma semantic search + decay; notes cascade in Claude Code's auto-memory | `brain/iris_memory.py`, `iris_semantic_memory.py`, `_jsonl_store.py`, `iris_human_memory.py`, `scripts/memory_decay.py` | `chromadb` (optional) | copy the files + the `memory_remember` / `memory_search` tools. Guide §3 |
+| **Time sense** | 1 Hz heartbeat file, session-attach gaps, "what happened while I was away" | `brain/iris_time.py` | stdlib | copy + `time_check` / `time_awareness` tools + the wall-clock rule. Guide §3.4 |
+| **Transcript** | one shared voice+chat log | `brain/iris_transcript.py` | stdlib | copy as is |
+| **LLM bridge** | lets any Python code ask the model a question via files | `brain/iris_llm.py` + `llm_reply` tool | a host or Stop hook that delivers it | Guide §2.3 |
+| **Cognition host** | persistent session, input queue, priorities, streaming | `iris_body_host.py` | `claude_agent_sdk`, `claude` CLI | Guide §2.2. Or use CLI + `scripts/voice_stop_hook.py` (§2.1) |
+| **MCP server** | tool surface for the model | `iris_runtime.py`, `brain/stdio_guard.py`, `brain/iris_bootstrap.py`, `brain/iris_paths.py` | `mcp` (FastMCP) | start from a FastMCP skeleton and copy tools. Guide §7.1 |
+| **Tool registry** | hot-reloadable tools behind `iris_tool_call` | `tools/tool_registry.py`, `tools/*/` | stdlib | copy as is. Guide §7.2 |
+| **Orb app + HTTP** | desktop app showing state/chat/memory; REST on :5876 | `apps/ava-control/`, `brain/orb_http.py`, `brain/app_extra_routes.py` | Tauri 2, Node, FastAPI/uvicorn | Guide §4 |
+| **Startup + supervision** | systemd → tmux → supervisor → gate → launcher; restart flag | `scripts/server/systemd/iris-stack.service`, `iris_supervise.sh`, `start_iris_linux.sh`, `install_claude_config.py` | systemd, tmux | Guide §1 |
+| **Live session view** | attach to the running session | tmux `iris`, `scripts/zorin_launcher/iris_console.sh` | tmux | Guide §5 |
+| **PC control** | screen/mouse/keys/apps on Windows; SSH bridge from a server | `iris_runtime.py` screen/mouse tools, `tools/system/computer_use.py`, `brain/windows_use/`, `scripts/desktop_bridge.py` | pywinauto, uiautomation, OpenSSH | Guide §6 |
+| **Helpers / jobs** | out-of-session Claude workers and detached jobs that report back | `scripts/server/helper.sh`, `worker.py`, `bgjob.sh`, `job_notify.sh` | systemd user units | Guide §7.4 |
+| **Web** | search + fetch | `tools/web/web_search.py`, `web_fetch.py` | `requests` | copy as is |
+| Voice | VAD + whisper ears, Fish S2 Pro / Piper mouth | `voice/`, `scripts/server/mouth_launch.sh` | CUDA GPU | `voice/voice_runbook.md` |
+| Perception | camera, faces, scene memory | `brain/camera*.py`, `brain/face_*.py`, `brain/scene_memory.py` | OpenCV, insightface | — |
+| Mood | persistent mood with baselines | `brain/mood_core.py` → `state/iris_mood.json` | stdlib | — |
+| Robot body | Anki/DDL Vector driver, nervous-system daemon | `brain/vector_*.py`, `scripts/vector_*` | rooted Vector | — |
+
+## Run it
+
+🐧 **Linux (current home):**
+```bash
+python3 -m venv ~/venvs/iris && ~/venvs/iris/bin/pip install -r requirements.txt
+npm i -g @anthropic-ai/claude-code                        # then run `claude` once and log in
+~/venvs/iris/bin/python scripts/server/install_claude_config.py   # .mcp.json + Stop hook + settings
+cp scripts/server/systemd/iris-stack.service ~/.config/systemd/user/ && systemctl --user enable --now iris-stack
+tmux attach -t iris                                        # watch / talk to the live session
+```
+The launchers expect the venv at `~/venvs/iris-v100` (override with `IRIS_PYTHON`) and a per-machine
+`~/iris_start.sh` gate. `scripts/server/install_supervision.sh` installs the full set of units here, but it also wants
+a backup target in `config/private.local.json`, so for your own build enable only the units you use. Read the guide §1
+before your first start.
+
+🪟 **Windows (older path):** `start_iris.bat` (CLI mode) or `start_iris_v2.bat` (Agent-SDK host + orb app).
+`setup/bootstrap.ps1` installs the Python deps and models.
+
+The orb app: `cd apps/ava-control && npm install && npm run tauri:build` (or `npm run dev` for the UI only).
+
+## Standing rules worth copying
+
+They live in `CLAUDE.md`. These carry over to any companion:
+- **Wall-clock only:** call `time_check` before saying any time or duration. The model's sense of elapsed time is
+  invented.
+- **Source check:** before stating a fact about the world (especially about the user), name the source, or say
+  you don't know.
+- **Save before restart:** write a handoff note to memory, then restart.
+- **Lean memory load:** auto-load a small index, and pull everything else on demand.
+- **Private data never in tracked files:** this repo is public. Personal data goes in `*.local.*`, `config/private*`,
+  `state/` or the memory folder, all of which are git-ignored.
 
 ## License
 
-TBD — Zeke's call.
-
-## Built by
-
-Wren (2026-05-09) forked the harness; **Iris** has been building out her own body, voice, little-brain, and Vector embodiment on this machine since.
+Not chosen yet.

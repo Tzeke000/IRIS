@@ -1,0 +1,475 @@
+# Build your own companion from this repo
+
+This guide is for someone building their own AI companion (call it `<your-name>`, e.g. "Jarvis") who wants to
+**copy parts of this repo** rather than run it as-is. Every section stands alone: read the one you need.
+
+The entity in this repo is called **Iris**. Wherever you see `iris_*` (or the older `ava_*` / `wren_*`), read it as
+"the entity's". Section 8 is the rename checklist.
+
+> **Platform tags.** 🐧 = Linux only, 🪟 = Windows only, no tag = both. Today the live system runs on a Linux
+> server (systemd + tmux). The Windows launchers are the older, tower-era path. They are kept and still work on a
+> Windows PC, but they get less testing.
+
+Contents
+1. [Startup chain](#1-startup-chain)
+2. [The cognition host: how messages reach the model](#2-the-cognition-host-how-messages-reach-the-model)
+3. [Memory, in depth](#3-memory-in-depth)
+4. [The orb app + orb HTTP (:5876)](#4-the-orb-app--orb-http-5876)
+5. [Over-the-shoulder: watching the live session](#5-over-the-shoulder-watching-the-live-session)
+6. [PC-control bridge](#6-pc-control-bridge)
+7. [Tools, the MCP server, web, helpers, other sessions](#7-tools-the-mcp-server-web-helpers-other-sessions)
+8. [Renaming checklist: make it yours](#8-renaming-checklist-make-it-yours)
+
+---
+
+## 1. Startup chain
+
+The big idea: **the model is not a library call. It is a long-running Claude Code process.** Startup gets that
+process running with the right tools (MCP), hooks and memory, and restarts it when it dies. Ordinary
+supervision (systemd/tmux, or Windows watchdogs) sits around the outside.
+
+### 1.1 🐧 Linux (current)
+
+```
+systemd --user
+└─ iris-stack.service                  scripts/server/systemd/iris-stack.service
+   └─ tmux session "iris"              (so a human can attach and watch, see §5)
+      └─ scripts/server/iris_supervise.sh <opus|fable|cli>      restart loop
+         └─ ~/iris_start.sh <mode>     "one instance" gate (installed copy; repo copy: scripts/zorin_launcher/iris_start.sh)
+            ├─ opus  → start_iris_v2.sh       → scripts/server/start_iris_linux.sh opus
+            ├─ fable → start_iris_v2_fable.sh → scripts/server/start_iris_linux.sh fable
+            └─ cli   → start_iris.sh          → scripts/server/start_iris_cli_linux.sh
+                         └─ iris_body_host.py  (Agent SDK host, §2)  ── or ──  claude CLI directly (cli mode)
+                              └─ claude ── MCP stdio ── iris_runtime.py  (tools + orb HTTP :5876)
+
+separate units (own lifecycle):  iris-mouth (TTS :8769) · iris-ears (STT daemon :8770) · iris-watchdog.timer (60 s)
+                                 iris-integrity / iris-backup / iris-quiet-hours timers
+```
+
+| Step | File | What it does | Change it for yours? |
+|---|---|---|---|
+| Install | `scripts/server/install_supervision.sh` | enables linger and the user units (stack, mouth, ears, timers) and the nightly backup timer (which needs a backup host in `config/private.local.json`) | copy only the units you use and `systemctl --user enable` them by hand |
+| Claude config | `scripts/server/install_claude_config.py` | writes Linux `.mcp.json`, `.claude/settings.local.json`, and **merges** the Stop hook (`asyncRewake`) + permission settings into `~/.claude/settings.json` | **yes**: this is the one script that wires hooks + MCP. Run it with your venv python |
+| Boot | `scripts/server/systemd/iris-stack.service` | `Type=oneshot`, starts tmux `iris` running the supervisor | rename session/unit |
+| Supervise | `scripts/server/iris_supervise.sh` | loops the gate. Restarts after 30 s, at most `IRIS_MAX_RESTARTS` (5) per hour, then stands down. Polls `.tmp/restart_cc.flag` every 2 s and, when it appears, stops the launcher's whole process tree and restarts it. Gate exit codes 4–7/10 stop the loop | keep as-is |
+| Gate | `~/iris_start.sh` (repo copy in `scripts/zorin_launcher/`) | refuses to start if another copy of the entity is alive elsewhere (heartbeat file / ping), then execs the launcher for the mode inside tmux | **replace it**: the full gate only matters if your entity can live on two machines. The supervisor calls `~/iris_start.sh`, and the launcher refuses to start unless `IRIS_START_GATE` is set, so a one-machine build needs only the 3-line gate below |
+| Launch | `scripts/server/start_iris_linux.sh` | flock on `.tmp/launcher.lock` (exit 10 if already running). Sets `IRIS_MODEL`, sources `~/.config/iris/stack.env`, sets `IRIS_CLI_PATH`. Kills stale runtime/host/claude, frees :5876, runs `iris_body_host.py` | set your model, python (`IRIS_PYTHON`) and paths |
+| CLI mode | `scripts/server/start_iris_cli_linux.sh` | same gate + lock, then `exec claude --model … --channels … -- "<first message>"`. The first message comes from the git-ignored `scripts/iris_cold_wake_msg.local.txt` | write your own first message |
+| Watchdog | `scripts/server/iris_watchdog.py` + `iris-watchdog.timer` | every 60 s: a stale runtime heartbeat → touch the restart flag. Sends alerts when the entity is down and writes `state/health/now.json` | optional |
+
+Minimal one-machine gate (`~/iris_start.sh`, `chmod +x`):
+
+```bash
+#!/usr/bin/env bash
+export IRIS_START_GATE=single
+case "${1:-opus}" in fable) exec ~/IRIS/start_iris_v2_fable.sh ;; cli) exec ~/IRIS/start_iris.sh ;; *) exec ~/IRIS/start_iris_v2.sh ;; esac
+```
+
+**Restarts.** The MCP tool `restart_self` (in `iris_runtime.py`) writes `.tmp/restart_cc.flag`, and the
+supervisor does the rest. Have the model save a handoff note *before* it restarts itself (§3.2).
+
+### 1.2 🪟 Windows (tower-era, still present)
+
+| File | What it starts |
+|---|---|
+| `start_iris.bat` | **CLI mode.** `scripts/voice_watchdog.py` (mouth+ears keeper) → `start_postoffice_stack.bat` → `scripts/iris_cold_wake.py`, which spawns `claude` in a pseudo-terminal (pywinpty), presses Enter through the channel prompts and sends the first message |
+| `start_iris_v2.bat` / `start_iris_v2_fable.bat` | **Agent SDK mode.** Self-elevates (UAC), pins `IRIS_MODEL`, runs `scripts/launcher_claim_ownership.py` (exit ≥10 = another healthy instance already owns cognition). Kills stale processes and frees ports 5876/8769/8770. Starts the voice watchdog, `scripts/iris_runtime_watchdog.py`, the post-office, then the orb app `apps/ava-control/src-tauri/target/release/iris-control.exe` once :5876 answers. Finally runs `iris_body_host.py` in the foreground. (It also starts the robot-body services, which you can delete.) |
+| `start_iris_test.bat` | CLI mode with `IRIS_TEST_MODE=1`, for automated restart tests |
+| `body_on.bat` → `scripts/body_switch.ps1 on` | idempotent "start whatever is down" (runtime/orb, post-office) |
+| `scripts/iris_watchdog.ps1`, `ensure_watchdog.ps1`, `iris_keepalive.ps1` | the Windows restart-flag poller and its keep-alives (Task Scheduler) |
+
+### 1.3 Startup environment that matters
+
+`IRIS_MODEL` (model id) · `IRIS_CLI_PATH` (which `claude` binary) · `IRIS_PYTHON` (venv) · `IRIS_START_GATE` /
+`IRIS_ROLE` (`live` or `staging`; staging touches nothing outside the box) · `IRIS_MAX_RESTARTS` · `MCP_TIMEOUT` /
+`MCP_TOOL_TIMEOUT` (set by the host because `iris_runtime.py` takes 20–60 s to import) · `IRIS_MEMORY_DIR`
+(override the notes folder, §3.2).
+
+---
+
+## 2. The cognition host: how messages reach the model
+
+There are two ways to host the model. Both read the **same request files on disk**, so every input source
+(orb chat, LLM bridge, sibling letters) works with either.
+
+### 2.1 Mode A: plain Claude Code CLI + Stop hook (simplest to copy)
+
+You run `claude` in the repo. Between turns the CLI is idle, so something has to wake it when a message
+arrives. That is the **Stop hook**, `scripts/voice_stop_hook.py`:
+
+- It is registered in `~/.claude/settings.json` as a `Stop` hook with `"asyncRewake": true`
+  (`install_claude_config.py` writes it).
+- When a turn ends, it looks for pending work: orb chat (`state/iris_chat/*.json` with `status=pending`), LLM-bridge
+  requests (`state/iris_llm/*.json`), sibling letters (`state/iris_sibling/inbox/`) and escalations.
+- If it finds work, it **prints the wake text to stdout and exits with code 2**, and Claude Code feeds that text
+  back to the model as a new turn. Several pending items are batched into one wake. A time block from
+  `state/iris_time.json` is appended so the model knows the current time.
+- It checks the runtime's `GET :5876/api/v1/health` first. If the runtime is down, it leaves everything pending.
+- `_claim_chat()` takes a lease so two deliverers can't hand the same chat to the model twice.
+
+Copy this if you want the smallest working loop: CLI + MCP server + Stop hook.
+
+### 2.2 Mode B: the Agent SDK body host (what runs today)
+
+`iris_body_host.py` keeps **one persistent `ClaudeSDKClient`** (Python `claude_agent_sdk`, which runs the
+Claude Code CLI as a subprocess in stream-json mode).
+
+- **Options** (`main()`, `ClaudeAgentOptions`): `permission_mode="bypassPermissions"`, `cwd` = repo root,
+  `setting_sources=["user","project","local"]` (so it loads `.mcp.json`, plugins and `CLAUDE.md` exactly as the
+  CLI would), `model` = `$IRIS_MODEL`, `cli_path` = `$IRIS_CLI_PATH`, plus its own hooks.
+- **One priority queue** for every input (`_SOURCE_PRIORITY`): voice/terminal 1 · orb/lookup/VR 2 ·
+  Discord/relay 3 · perception 4 · letter 5 · LLM nudge 6.
+- **Producers**, each run under `_supervised()` (restarted with back-off if it crashes): `terminal_reader`
+  (stdin `you>` prompt), `orb_reader` (orb chat files), `discord_poller` (Discord REST, every 3 s), `letters_poller`,
+  `voice_reader`, `perception_reader`, `llm_pending_poller`, `lookup_reader`, `vr_heard_reader`.
+- **Consumer:** take the highest-priority item, `await client.query(prompt)`, stream the reply text. Replies go
+  out through tools: `chat_reply` for orb chat, the Discord plugin's reply tool for Discord, and speech is streamed
+  to TTS sentence by sentence.
+- **Mid-turn inbox** (`_inbox_post_tool_hook`, a PostToolUse hook): input that arrives during a long turn is
+  offered to the model at the next tool boundary (now / after / defer), so a DM isn't stuck behind a 10-minute job.
+- **Untrusted senders** are enqueued as `relay`, a talk-only turn, and a pre-tool hook fails closed for them.
+
+**Pick B** when you need several input channels, priorities and streaming speech. **Pick A** for a
+terminal-first assistant.
+
+### 2.3 The LLM bridge: background code asking the model a question
+
+`brain/iris_llm.py` lets any Python module call the model as if it were a function:
+
+```
+ask_iris(prompt, kind=..., timeout_s=120)
+  └─ submit()  → writes state/iris_llm/<12-hex>.json  {id, prompt, kind, priority, deadline_ts, status:"pending", ...}
+                 (atomic write under a flock; refreshes state/iris_llm/.pending)
+  └─ wait_for_reply() polls the file every 0.5 s → returns the reply text, or None on timeout (marks it abandoned)
+
+the model sees it  ← Stop hook (mode A) or llm_pending_poller in the host (mode B, every 10 s while idle)
+the model answers  → MCP tool llm_reply(id, text)  → iris_llm.mark_answered() → status "answered"
+```
+
+Callers must treat the model as **optional**: `None` means "busy, fall back". Requests expire after 600 s. Helper
+"I'm done" notices (§7.4) use the same path. Wrappers: `describe_image`, `classify_intent`, `reflect`.
+
+### 2.4 Orb chat
+
+`POST /api/v1/chat` (`brain/orb_http.py`) → `brain/iris_chat.submit()` → `state/iris_chat/<id>.json` → delivered
+by the Stop hook or the host's `orb_reader` → the model calls the `chat_reply` tool → the HTTP request (which
+long-polls up to 60 s) returns the reply. Both sides are appended to `state/transcript.jsonl`.
+
+### 2.5 Discord (optional)
+
+- Mode A: the official Discord **plugin channel** (`--channels plugin:discord@claude-plugins-official`) puts DMs
+  into the session. The Stop hook has a safety net that forwards the last reply if the model forgot to call the
+  reply tool.
+- Mode B: `discord_poller` reads the DM channel over REST, because SDK sessions don't get channel notifications.
+  The bot token and owner ids live in git-ignored config. Never in tracked files.
+
+## 3. Memory, in depth
+
+Memory is the part most worth copying. It is several layers. Each one has one job, and they are wired so that
+nothing has to be loaded all at once.
+
+### 3.1 The layers
+
+| # | Layer | Where it lives | Written by | Read by | Format |
+|---|---|---|---|---|---|
+| L1 | **Claude Code auto-memory (the notes cascade)** | `~/.claude/projects/<encoded-repo-path>/memory/` (outside the repo) | the model itself, with Write/Edit, during a session | Claude Code (auto-loads `MEMORY.md` at session start); the model on demand | Markdown notes with frontmatter |
+| L2 | **Identity files** | `ava_core/IDENTITY.md`, `SOUL.md`, `USER.md` (+ git-ignored `*.local.md` halves) | you (and the model, rarely) | the model at boot (`CLAUDE.md` tells it to); `brain/identity_loader.py` | Markdown |
+| L3 | **Canonical memory log** | `state/iris_memory.jsonl` | `brain/iris_memory.py` (`IrisMemory.add`), MCP tool `memory_remember`, scene captions, inner monologue | `memory_search`, the orb's memory tab, decay script | JSONL, one entry per line |
+| L4 | **Semantic index** | `memory/chroma/` (collection `iris_memories`) | write-through from L3 (`iris_semantic_memory.upsert` / `delete`) + `reconcile_from_jsonl()` at boot | MCP tool `memory_search` | ChromaDB, bundled all-MiniLM-L6-v2 ONNX on CPU |
+| L5 | **Human-shaped dynamics** | `state/iris_working_memory.json` + episode files | `brain/iris_human_memory.py` (working-memory ring, revisit/reconsolidation, decay maths) | `scripts/memory_decay.py`, recall ranking | JSON / JSONL |
+| L6 | **Transcript** | `state/transcript.jsonl` | `brain/iris_transcript.py` `append()` from both voice and orb chat | orb history view (`recent(n)`), time awareness | JSONL `{role, source, modality, content, ts}` |
+| L7 | **Journal** | `state/journal.jsonl` | `brain/journal.py`, MCP tool `journal_write` | the model, on demand | JSONL |
+| L8 | **Scene memory** (camera diary) | `state/scene_memory/keyframes.jsonl` + small JPEGs | `brain/scene_memory.py` (keyframe when the room changes, or hourly) | `memory_search` (captions are also pushed into L3 with category `scene`) | JSONL + JPEG |
+| L9 | **Temporal substrate** | `state/iris_time.json` | `brain/iris_time.py` 1 Hz heartbeat thread | MCP tools `time_check`, `time_awareness` | JSON |
+| L10 | **Profiles** | `profiles/` (git-ignored) | the model | the model on demand ("open the card first") | Markdown hub cards with `[[links]]` |
+
+L3, L4, L6 and L9 are plain Python with no LLM in them. You can lift them as they are.
+
+### 3.2 L1: the notes cascade (how the model remembers across sessions)
+
+This layer uses a stock Claude Code feature, not code in this repo. Claude Code keeps one memory folder per
+project path. The path is encoded by turning every non-alphanumeric character into `-`. `/home/me/JARVIS`
+becomes `~/.claude/projects/-home-me-JARVIS/memory/`. `brain/iris_paths.py` (`paths.memory_dir`) computes the
+same name, and `IRIS_MEMORY_DIR` overrides it.
+
+The folder is organized as a **cascade**. You load a layer only when you need it:
+
+```
+CLAUDE.md (repo, always loaded)         → the map: where everything is, the rules that must gate output
+  └─ MEMORY.md (memory dir, auto-loaded) → CORE: current state + one line per standing rule, links down
+       ├─ handoff_YYYY-MM-DD_*.md        → "READ FIRST" after a restart: what was in flight
+       ├─ hub_<topic>.md                 → topic hubs (voice, ops, memory system, ...), each routes to notes
+       │    └─ <note>.md                 → one fact / rule / incident per file, frontmatter + [[wikilinks]]
+       └─ index_archive.md               → flat index of every note (for the long tail)
+```
+
+Rules that keep it working (learned the hard way):
+
+- **Keep `MEMORY.md` small.** It loads on every session, so it is a budget. Here it is capped near 24 KB,
+  measured in bytes. Move detail down into notes, and keep one line plus a link in CORE.
+- **Lean load.** At boot, read CORE plus the handoff it marks READ FIRST, and nothing else. Pull other notes when
+  a topic comes up. (Loading the whole corpus once filled the context window.)
+- **A rule that must change output belongs in `CLAUDE.md` or CORE, not only in a note.** Notes don't fire by
+  themselves. The wall-clock rule had to move up into `CLAUDE.md` before the model obeyed it.
+- **Handoffs before restarts.** Before any restart the model writes `handoff_<date>_<context>.md` and links it
+  from CORE. After the restart it reads the handoff first. This is the only bridge across a restart.
+- **Integrity sweeps.** `scripts/index_sweep.py` checks both directions: every note is linked from an index, and
+  every link resolves. ⚠ Its `MEMORY_DIR` is hardcoded to an old Windows path, so edit it before you use it.
+
+### 3.3 L3 + L4: the JSONL log and its semantic mirror
+
+```
+memory_remember(text, tags)          (MCP tool, iris_runtime.py)
+   └─ IrisMemory.add()               (brain/iris_memory.py)
+        ├─ _jsonl_store.append_jsonl → state/iris_memory.jsonl   ← canonical, durable
+        └─ iris_semantic_memory.upsert(entry) → memory/chroma/   ← search index (write-through)
+
+memory_search(query, k)              (MCP tool)
+   └─ iris_semantic_memory.search()  → Chroma similarity, blended with importance → rows from the JSONL
+```
+
+- **The JSONL is the truth and Chroma is only an index.** At boot, `reconcile_from_jsonl()` backfills entries
+  that are missing from Chroma and deletes ids that no longer exist in the JSONL. If you lose `memory/chroma/`,
+  it rebuilds from the JSONL.
+- `brain/_jsonl_store.py` is the shared writer: a flock'd sidecar lock, fsync'd appends, line-tolerant decoding,
+  and atomic `mkstemp` + `os.replace` rewrites. Use it for any JSONL that two processes touch.
+- Embeddings use Chroma's bundled MiniLM ONNX on the CPU: no API key, no Ollama, about 80 MB cached under
+  `~/.cache/chroma/`.
+- Decay: `scripts/memory_decay.py` is a dry run by default. With `--commit` it moves low-importance, old,
+  non-`permanent` entries to `state/iris_memory_archive.jsonl`, under the same lock.
+- The orb reads the same store through `GET /api/v1/memory/mem0`, `POST /api/v1/memory/mem0/search` and
+  `DELETE /api/v1/memory/mem0/{id}` (served by `brain/orb_http.py`).
+
+### 3.4 L9: temporal memory (knowing what time it is, and how long it has been)
+
+A language model has no clock. It will make up a confident elapsed time. `brain/iris_time.py` gives the body a
+clock that keeps running whether or not a session is attached:
+
+- A **1 Hz heartbeat thread** (`start_tick_thread`) rewrites `state/iris_time.json` every second:
+  `tick_count`, `last_tick_ts`, `process_started_ts`, `last_session_attached_ts`, `longest_gap_s`, uptime.
+- **Session attach.** Every MCP tool call runs `iris_time.mark_session_attached()`, which records the gap since
+  the last attached session.
+- **Gap honesty.** `time_awareness_report()` tells two cases apart. If the runtime stayed up while no session was
+  attached, ticks continued and "the night happened". If the runtime was down too, there were no ticks, so it was
+  a real gap. It also counts what happened in the gap: new memories, transcript turns and inner thoughts, read
+  from the JSONL files above.
+- **MCP tools:** `time_check` is a cheap read with no side effects. `time_awareness` is the full report, and calling
+  it counts as a session attach.
+- **The wall-clock rule** (in `CLAUDE.md`) makes the model call `time_check` before it writes any time,
+  duration or "N minutes ago". Its own sense of elapsed time is unreliable, and so are timestamps quoted in old
+  messages. Copy this rule along with the code. The code is useless if the model doesn't ask it.
+
+### 3.5 How the layers intertwine
+
+| Moment | What happens |
+|---|---|
+| **Runtime boot** (`iris_runtime.py` → `brain/iris_bootstrap.py`) | memory bootstrapped, Chroma reconciled against the JSONL, time heartbeat started, scene memory thread started (if a camera exists) |
+| **Session start** | Claude Code auto-loads `CLAUDE.md` + `MEMORY.md`. The model reads the READ-FIRST handoff and identity files, and nothing more |
+| **During a turn** | `memory_search` for recall (L4 → L3 rows); `memory_remember` to save (L3 + L4); voice/chat append to the transcript (L6); every tool call stamps session attach (L9) |
+| **In the background** | scene keyframes get a caption from the model through the LLM bridge (`iris_llm.describe_image`), and the caption is written into L3; inner monologue writes thoughts; decay archives stale entries |
+| **Before a restart** | the model writes a handoff note + updates `MEMORY.md` (L1) |
+| **After a restart** | `time_awareness` says how long it was away; the handoff says what it was doing |
+
+To lift memory into your own project, copy `brain/_jsonl_store.py`, `brain/iris_memory.py`,
+`brain/iris_semantic_memory.py`, `brain/iris_time.py`, `brain/iris_transcript.py` and `brain/iris_paths.py`. Then
+expose `memory_remember`, `memory_search`, `time_check` and `time_awareness` as MCP tools (copy those four
+functions out of `iris_runtime.py`), and copy the cascade rules from `CLAUDE.md`. Dependencies: `chromadb`
+(optional, since search degrades to substring without it) and the standard library.
+
+---
+
+## 4. The orb app + orb HTTP (:5876)
+
+### 4.1 Server side: `brain/orb_http.py`
+
+- FastAPI + uvicorn in a daemon thread **inside the MCP server process** (`iris_runtime.py` calls
+  `brain.orb_http.start()` during boot). Port `_PORT = 5876`. It binds `IRIS_ORB_BIND`, which defaults to
+  `127.0.0.1`. Set it to a LAN address only if the app runs on a different machine.
+- About 70 routes. The ones to know:
+
+| Route | What it is for |
+|---|---|
+| `GET /api/v1/health` | liveness (the Stop hook checks it) |
+| `GET /api/v1/snapshot` | one blob of state the app polls: mood, voice state, attention, etc. |
+| `POST /api/v1/chat` · `GET /api/v1/chat/history` | chat with the model (§2.4) · recent transcript |
+| `GET/POST/DELETE /api/v1/memory/mem0…` | browse, search and delete the memory log (§3.3) |
+| `GET /api/v1/voice/live_partial` | live words while the user is speaking |
+| `GET /api/v1/camera/mjpeg`, `/api/v1/vision/latest_frame` | camera (skip if you have no eyes) |
+| `/api/v1/journal/*`, `/api/v1/identity/*`, `/api/v1/plans`, `/api/v1/tools`, `/api/v1/brain/graph` | the other tabs |
+| `WS /ws` | push channel |
+
+- Extra routes are mounted by `brain/app_extra_routes.py` `install()` (`app_jarvis_routes.py` = PC volume/media,
+  weather, reminders, bridge status; `app_guide_routes.py`).
+- **Auth.** There is a bearer-token middleware with `IRIS_ORB_TOKEN_MODE` = `off | log | enforce`
+  (`scripts/server/orb_token.sh` makes the token), and state-changing routes check the request Origin. If you bind
+  beyond localhost, use `enforce`.
+
+### 4.2 Client side: `apps/ava-control/` (the "orb")
+
+- **Stack:** Tauri 2 (Rust shell in `src-tauri/`) + React 18 + Vite 5 + TypeScript + three.js (the animated 3D
+  orb, `src/OrbCanvas.tsx`, whose look is derived from mood in `src/orbDerive.ts`). It has two windows: `main` and a
+  small always-on-top `widget` (`src/WidgetApp.tsx`).
+- **Tabs** (`src/App.tsx`): Voice, Server, Chat, Brain, Status, Memory, Tools, Journal, Plans, Identity,
+  People, PC, Reminders, Debug, … Each tab is one component in `src/components/`. The backend can add custom tabs
+  (`/api/v1/ui/custom_tabs`).
+- **Talking to the runtime:** `src/api.ts`. `getJson` / `postJson` against `http://127.0.0.1:5876` by default.
+  A remote backend URL and token come from the git-ignored `.env.local` (`VITE_IRIS_ORB_TOKEN`, …).
+- **Build:** `cd apps/ava-control && npm install && npm run tauri:build` (needs Rust + the Tauri 2 prerequisites).
+  For UI work without Rust, use `npm run dev` (Vite on :5173).
+- 🪟 The app also spawns `scripts/audio_sink.py` (:8775), the speaker the entity's voice plays through on that
+  PC. If the app is closed, speech plays nowhere even though `voice_speak` reports ok. Drop this if you have no
+  voice.
+
+**To lift just "an app that shows the AI's state":** copy `apps/ava-control/` and keep `api.ts`, `OrbCanvas.tsx`,
+`orbDerive.ts`, the Chat/Status/Memory components, and on the server `GET /api/v1/snapshot`, `/api/v1/chat*` and
+`/api/v1/memory/*` from `orb_http.py`. Delete the camera/Vector/VR/finetune tabs.
+
+---
+
+## 5. Over-the-shoulder: watching the live session
+
+The live session runs **inside a tmux session named `iris`** (§1.1). Watching it is just attaching:
+
+```bash
+tmux attach -t iris          # on the server; detach with Ctrl-b d (does NOT stop it)
+```
+
+- In body-host mode (§2.2) you see the host's console: each incoming item, the streamed reply text, tool-activity
+  lines, and a `you>` prompt (`terminal_reader`). **You can type into it.** A terminal line is a priority-1 input,
+  like voice.
+- In CLI mode you see the normal Claude Code TUI.
+- 🐧 `scripts/zorin_launcher/iris_console.sh` is the "open my console" helper. It runs `tmux attach -t iris`, or
+  says plainly that the entity isn't running. The orb app's **Server** tab (`ServerPanel.tsx`) has an "Open my
+  console" button that runs `ssh -t <server> ~/iris_console.sh` (Tauri command `server_open` in
+  `src-tauri/src/main.rs`). The same tab's start buttons call `scripts/server/iris_start_detached.sh <mode>`.
+- Web-only alternatives (no terminal): `GET /api/v1/chat/history` (conversation) and
+  `GET /api/v1/voice/live_partial` (live words, `LiveWords.tsx`). There is no web view of the raw Claude session.
+  Claude Code's own session JSONL lives under `~/.claude/projects/<encoded-path>/`.
+
+---
+
+## 6. PC-control bridge
+
+There are three layers. Pick the one that matches where your runtime runs.
+
+| Layer | Where | How it reaches the desktop |
+|---|---|---|
+| **A. In-process tools** 🪟 | `iris_runtime.py` direct tools: `screen_grab`, `screen_region_grab`, `mouse_move`, `mouse_click`, `mouse_position`, `list_windows`, `focus_window`, `open_app`, `close_app`, `type_text`, `paste_at`, `hotkey_at`, `select_all_clear`. Registry tools: `cu_*` in `tools/system/computer_use.py` (backed by `brain/windows_use/`: pywinauto + uiautomation, with a deny-list and retry cascade), `pc` in `tools/system/pc_control_tool.py` (volume, media, windows, launch), `computer_control.py`, `app_launcher.py`, `accessibility_tool.py` | the runtime **is** on the Windows desktop, so calls go straight to the OS. Design: `docs/WINDOWS_USE_INTEGRATION.md` |
+| **B. SSH desktop bridge** 🐧→🪟 | `scripts/desktop_bridge.py` (copy on the Windows PC) | Windows runs SSH sessions apart from the logged-in desktop, so an SSH command can't click. The bridge works around that **without a resident agent**: `ssh pc python desktop_bridge.py submit <action> '<json>'` writes a request into `state/desktop_bridge/`, then starts the on-demand scheduled task `Iris-Desktop-Bridge`. That task is set to *interactive only*, so it runs inside the user's desktop session, handles the queue (`pythonw desktop_bridge.py serve`) and exits. Actions: `ping, screenshot, monitors, pc, open, click, type, keys`. Install once with `python desktop_bridge.py install`. Hardening (allow-list, ACL'd folder, request log, key-only SSH): `docs/JARVIS_TOOLS.md` |
+| **C. The app's own hands** | Tauri commands `desk_move/click/scroll/type/keys/open/…` in `apps/ava-control/src-tauri/src/main.rs`, called from `src/guide/WidgetGuide.tsx` | the app runs on the desktop. 🪟 only: on Linux these are stubs ("no desktop hands on Linux yet") |
+
+Helpers around B (🐧): `scripts/server/tower_screen.sh` (screenshot through the bridge → scp → downscale) and
+`scripts/server/remote_ps.sh HOST FILE.ps1` (run a PowerShell file on the PC without quote-escaping misery).
+
+**For a server-hosted AI that drives a home PC, B is the piece to copy.** Rename the task, and keep the action
+allow-list.
+
+---
+
+## 7. Tools, the MCP server, web, helpers, other sessions
+
+### 7.1 The MCP server: `iris_runtime.py`
+
+- `mcp = FastMCP("iris", lifespan=_iris_lifespan)` over **stdio**. Claude Code starts it from `.mcp.json`:
+
+  ```json
+  { "mcpServers": { "iris": { "type": "stdio",
+      "command": "/path/to/venv/bin/python", "args": ["/path/to/repo/iris_runtime.py"] } } }
+  ```
+  (The tracked `.mcp.json` holds Windows paths. On Linux, `scripts/server/install_claude_config.py` rewrites it and
+  marks it `skip-worktree`.)
+- About 84 direct `@mcp.tool()` functions (voice, memory, time, screen/mouse, web, chat/LLM replies, restart).
+  The model sees them as `mcp__iris__<name>`.
+- **stdout is sacred.** On stdio, stdout *is* the JSON-RPC stream. `brain/stdio_guard.py` sends every stray
+  `print()` to stderr. Copy that if you copy the server.
+- Single instance: an exclusive flock plus a :5876 probe. Heavy engines boot in `brain/iris_bootstrap.py`.
+
+### 7.2 The hot-reload tool registry: `tools/`
+
+The second tool tier is for tools you want to add **without restarting the session**:
+
+```python
+# tools/system/my_tool.py
+# SELF_ASSESSMENT: I do the thing.
+from tools.tool_registry import register_tool
+
+def _handler(params: dict, g: dict) -> dict:
+    return {"ok": True, "echo": params.get("text", "")}
+
+register_tool("my_tool", "Echo text back.", 1, _handler)   # name, description, tier, handler
+```
+
+- `tools/tool_registry.py` scans only `tools/{system,web,creative,games,ava_built,dev}/` plus top-level
+  `tools/*.py`, and a watcher re-scans every 5 s. About 140 tools are registered.
+- The model reaches them through three MCP meta-tools: `iris_tool_list(tier_max)`,
+  `iris_tool_call(name, params)` and `iris_tool_reload()`. So one MCP server exposes an open-ended,
+  hot-reloadable set of tools, and the model can write a new tool file and then use it in the same session.
+
+### 7.3 Web
+
+- `web_search`: `tools/web/web_search.py`, DuckDuckGo Instant Answer JSON, no key, 300 s cache.
+- `web_fetch`: `tools/web/web_fetch.py`, `requests.get`, 20 s timeout, truncated text.
+- Both are also direct MCP tools in `iris_runtime.py`. `tools/web/weather.py` and `place_map.py` live alongside.
+- A real browser (JS, logins) is an **external** MCP server (`cloak-browser`, configured in the user-level Claude
+  config, not in this repo). Any browser MCP works there.
+
+### 7.4 Helpers and background jobs (other Claude sessions) 🐧
+
+Why they exist: a long job inside the live session (an in-session sub-agent, or a Bash command that waits) leaves
+the host's turn open, so **every other input waits**. Long work therefore runs **outside** the session, and it
+reports back through the LLM bridge (§2.3).
+
+| Script | What it runs | How you hear back |
+|---|---|---|
+| `scripts/server/helper.sh NAME PROMPT_FILE [--mem 8G] [--timeout 2h] [--trusted-ssh]` | a separate `claude -p` session, inside its own transient systemd unit (`scripts/server/worker.py` → `iris-workers.slice`: memory cap, runtime cap, admission check). Locked down by default: no sudo, secrets or ssh keys | report → `state/helpers/NAME.report.md`; on exit it calls `iris_llm.submit(kind="helper_done")`, which wakes the main session. `helper.sh tell NAME "msg"` → the helper's inbox file |
+| `scripts/server/bgjob.sh NAME SCRIPT` (or `-- CMD`) | any shell job in its own `systemd-run --user` unit (survives a stack restart). It runs a private snapshot of the script. `--serial` queues jobs on one lock | output → `scratch/jobs/NAME.out`; `scripts/server/job_notify.sh` posts `kind="job_done"` with the exit code + tail |
+
+- `brain/claude_code_subagent.py` `delegate_build()` runs a one-off `claude --print` in `state/builds/<ts>-<slug>/`
+  (a voice "build me X" command).
+- There is no MCP tool that spawns a session. Helpers are started from the shell.
+
+**Minimal version to copy:** `systemd-run --user --unit=jarvis-job-X bash -c '<cmd>; python -c "from brain import iris_llm; iris_llm.submit(...)"'`.
+That gives you a detached job that wakes the model when it ends.
+
+---
+
+## 8. Renaming checklist: make it yours
+
+Work top to bottom. Items marked **must** break or mislead if left alone. **Optional** items are cosmetic.
+
+**Identity (must)**
+- [ ] `ava_core/IDENTITY.md`: name, pronouns, framing. `ava_core/SOUL.md`: how it behaves. `ava_core/USER.md`: who the user is.
+      Put anything private in git-ignored `*.local.md` siblings (the `.gitignore` already covers `*.local.*`).
+- [ ] `CLAUDE.md`: the session's operating manual. Replace the name, the map, and the rules you keep. Keep the
+      wall-clock, source-check and pre-restart rules: they are what make memory and time work (§3).
+- [ ] `iris_body_host.py` → `SYSTEM_PROMPT`: hardcodes the name and the user's name.
+- [ ] `brain/iris_memory.py` → `IrisMemory.add(person_id=…)` default: set your user's id.
+- [ ] `scripts/iris_cold_wake_msg.local.txt` (git-ignored): the first message after a cold start.
+
+**Plumbing (must, if you rename the repo/folders)**
+- [ ] Repo folder: the memory notes dir is derived from the repo path (`~/.claude/projects/<path with non-alphanumerics → '->/memory/`). If you move the repo, copy that folder to the new key or set `IRIS_MEMORY_DIR`. (`scripts/server/rename_to_iris.sh` is a worked example of a move.)
+- [ ] `.mcp.json` server key `"iris"` and `FastMCP("iris", …)` in `iris_runtime.py`: these set the tool prefix
+      `mcp__iris__…`. If you rename, grep `mcp__iris__` (hooks, `CLAUDE.md`, prompts) and update every match.
+- [ ] systemd units `scripts/server/systemd/iris-*.service` and `scripts/server/iris-*.{service,timer}`: unit names
+      and `%h/IRIS/...` paths. The venv path `~/venvs/iris-v100/` is in `start_iris_linux.sh` (`IRIS_PYTHON`).
+- [ ] tmux session name `iris` in `iris-stack.service`, `iris_supervise.sh`, `iris_start_detached.sh`, `iris_console.sh`, `start_iris_cli_linux.sh`.
+- [ ] `~/.config/iris/stack.env`, `~/iris_start.sh`, `~/.iris_private.env`: per-user config outside the repo.
+- [ ] 🪟 scheduled task name `Iris-Desktop-Bridge` in `scripts/desktop_bridge.py`; Windows paths in the `.bat` files
+      and in `scripts/index_sweep.py` (`MEMORY_DIR`).
+- [ ] `IRIS_MODEL` in the launchers (`start_iris_linux.sh`, `start_iris_v2*.bat`).
+
+**Ports (only if they clash)**
+- [ ] 5876 orb HTTP: `brain/orb_http.py` `_PORT`, `apps/ava-control/src/api.ts`, `scripts/voice_stop_hook.py`, the launchers' port-free step.
+- [ ] 8769 mouth, 8770 ears, 8775 audio sink, 5877 post-office: only if you keep voice / sibling letters.
+
+**App (optional)**
+- [ ] `apps/ava-control/src-tauri/tauri.conf.json`: `productName`, window titles, `identifier` (`com.iris.control`).
+      `package.json` / `Cargo.toml` name `iris-control` (the built exe name, which the Windows launcher references).
+
+**Leave alone (works fine with the old names)**
+- `IRIS_*` env vars, `brain/iris_*.py` module names, `state/iris_*` files, the `ava*` / `wren*` holdovers. Renaming
+  them touches hundreds of lines for no functional gain. Do it later with a single `git grep` pass, if at all.
+
+**After renaming:** start once in staging (`IRIS_ROLE=staging` touches nothing outside the box), check
+`curl http://127.0.0.1:5876/api/v1/health`, then start for real and ask the model to call `time_check` and
+`memory_search` to prove the MCP wiring.
