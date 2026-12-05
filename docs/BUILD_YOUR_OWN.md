@@ -1204,3 +1204,77 @@ The tower era ran exactly this way, so it is the best-trodden path after Linux.
 
 Claude Code itself, the Agent SDK, the MCP server, memory and the orb app's web UI have no Windows- or
 Linux-specific code in their core paths, so they are the part most likely to work as-is.
+
+---
+
+## 15. Blender tooling: making pictures and scenes
+
+The companion builds 3D scenes, renders and short music videos with Blender. There are two ways in: **live**,
+through MCP servers that talk to a running Blender, and **headless**, as batch jobs on the server. A separate judge
+grades the pictures before a person sees them.
+
+```mermaid
+flowchart LR
+  M["the model"] -->|MCP tools| BM["blender-mcp<br/>(+ a second instance)"]
+  M -->|MCP tools| BA["blender-animation-mcp"]
+  BM -->|TCP localhost| AD1["add-on inside a running Blender<br/>'MCP for Blender'"]
+  BA -->|TCP localhost| AD2["add-on 'Animation MCP Bridge'"]
+  M -->|bash| F["fetch.py<br/>licence-gated asset download"]
+  F --> R["render.sh → blender -b --python scene.py<br/>(capped systemd unit)"]
+  R --> S["sheet.py<br/>contact sheet ≤ 900 px"]
+  S --> J["render_judge.sh<br/>fresh claude -p, Read only"]
+  J -->|score ≥ 8| H["a person looks"]
+  J -->|gaps| R
+```
+
+### 15.1 Live Blender over MCP
+
+| Server | Package | Talks to | Tool families |
+|---|---|---|---|
+| `blender` (and `blender-kleer`, the same package pointed at a second Blender on another port) | the open-source `blender-mcp` (FastMCP) | the "MCP for Blender" add-on, a socket server inside the Blender GUI (default `localhost:9876`) | scene/object info, viewport screenshot, `execute_blender_code`; asset search/download from Poly Haven, Sketchfab and Poly Pizza; optional AI model generators that need their own paid keys |
+| `blender-anim` | `blender-animation-mcp` | its own "Animation MCP Bridge" add-on (also a localhost socket, 120 s timeout) | rig inspection (bones, limb chains, deformation probes), IK set-up, keyframes and timeline, walk-cycle validation, frame/video renders and visual review |
+
+These servers are **not** in the tracked [`.mcp.json`](../.mcp.json): they are added per machine with
+`claude mcp add` (local scope, stored in the user's Claude config) because their install paths and ports differ per
+PC. The Sketchfab key lives in a git-ignored env file (`SKETCHFAB_TOKEN` / `BLENDERMCP_SKETCHFAB_API_KEY`) and is
+never printed.
+
+Use live MCP for **looking and small edits** (inspect a rig, place one object, grab a viewport shot). Anything
+big goes headless.
+
+### 15.2 Headless batch rendering: [`scripts/server/render.sh`](../scripts/server/render.sh)
+
+`render.sh <unit-name> <command…>` is the only way a render starts on the server. It wraps the command in
+`systemd-run --user --slice=iris-workers-render.slice -p MemoryMax=${MEM:-20G} -p MemorySwapMax=${SWAP:-2G}
+-p OOMScoreAdjust=500 -p Nice=10`, under the shared worker slice (one memory cap for all workers together). A
+runaway render is killed alone instead of taking the companion down with it; that exact crash is why the script
+exists. Inside a locked-down helper (no user bus) it renders in place, inside the helper's own capped unit.
+
+The command itself is always headless Blender:
+`blender -b --factory-startup --python-exit-code 1 --python scene.py -- <args>` (`--python-exit-code` makes a Python
+traceback fail the job instead of exiting 0). Scene scripts live in [`scripts/lyric_scenes/`](../scripts/lyric_scenes/) ([README](../scripts/lyric_scenes/README.md)).
+
+### 15.3 Assets with licences: [`scripts/lyric_scenes/lib/assets/fetch.py`](../scripts/lyric_scenes/lib/assets/fetch.py)
+
+- `fetch.py sketchfab SLUG UID`, `fetch.py polyhaven model|hdri|tex ID RES`, `fetch.py ambientcg ID RES`.
+- **Licence gate first:** only CC0 and CC-BY ([`licence.py`](../scripts/lyric_scenes/lib/assets/licence.py)), checked from the site's metadata *before* downloading;
+  anything else exits 3.
+- **Downloaded files are untrusted:** each asset gets its own new folder, files land as `*.partial` then rename,
+  zip members are checked (no absolute paths, no `..`, only allowed extensions), Poly Haven md5s are verified, and
+  HTTP 429 backs off. Run it with `python3 -I`.
+- **Credits:** each asset gets a `SOURCE.json`; [`credits.py`](../scripts/lyric_scenes/lib/assets/credits.py) builds `ASSETS.md` and the video-description credits, and
+  fails if a CC-BY asset is missing its author or link.
+
+### 15.4 Seeing the result without trusting yourself
+
+- [`lib/qa/sheet.py`](../scripts/lyric_scenes/lib/qa/sheet.py) makes labelled contact sheets from files, folders or video timestamps, always ≤ 900 px and
+  < 150 KB, so a picture can be read by the model without breaking the session (§11, trap 2).
+- [`scripts/server/render_judge.sh`](../scripts/server/render_judge.sh) `BRIEF.md IMG… [--target REF] [--prev VERDICT.json]` runs a **fresh** `claude -p` with
+  only the `Read` tool, no MCP servers and no hooks. It sees the brief and the images, never the code. It returns
+  JSON: composition 0–3, lighting 0–3, materials 0–3, details 0–1, a total, and a list of fixable gaps. Exit 0 =
+  ship (total ≥ 8), 1 = iterate, 2 = error. The builder never grades its own picture.
+- [`scripts/server/vfx_judge.sh`](../scripts/server/vfx_judge.sh) does the same for particle effects through the effect tool's own review CLI.
+
+**To build your own:** a socket add-on + MCP server pair for live work (or just install `blender-mcp`), one
+wrapper that caps memory for headless renders, a licence-checking fetcher, and a separate judge process with no
+access to the code.
