@@ -19,6 +19,7 @@ Contents
 6. [PC-control bridge](#6-pc-control-bridge)
 7. [Tools, the MCP server, web, helpers, other sessions](#7-tools-the-mcp-server-web-helpers-other-sessions)
 8. [Renaming checklist: make it yours](#8-renaming-checklist-make-it-yours)
+9. [Self-checks, health and startup checks](#9-self-checks-health-and-startup-checks-the-extensible-check-system)
 
 ---
 
@@ -473,3 +474,139 @@ Work top to bottom. Items marked **must** break or mislead if left alone. **Opti
 **After renaming:** start once in staging (`IRIS_ROLE=staging` touches nothing outside the box), check
 `curl http://127.0.0.1:5876/api/v1/health`, then start for real and ask the model to call `time_check` and
 `memory_search` to prove the MCP wiring.
+
+---
+
+## 9. Self-checks, health and startup checks: the extensible check system
+
+A companion that runs for months breaks in quiet ways: a service is up but deaf, a heartbeat stops, a file is
+half-written, or the model says "all good" from a stale cache. The harness answers this with **layers of checks**,
+each with a fixed contract. You add a new check by writing one function or one script line in the right layer.
+You don't need a new subsystem.
+
+**The one rule across all layers: running ≠ healthy.** A live pid is only a precondition. Each check either
+*exercises* the thing (opens the port, reads a fresh frame, does a write round-trip) or measures the *age* of
+something the thing must keep producing (heartbeat, frame, last backup). A subsystem that was turned off on purpose
+reports `off` / `disabled`, never a failure, so nobody "heals" something that was stopped deliberately. Each
+service records that decision in a flag file under `state/` (e.g. `state/voice_deliberately_off.json`), and
+checks read the flag.
+
+### 9.1 The layers
+
+| Layer | When it runs | Who runs it | Output | Where results land |
+|---|---|---|---|---|
+| **Claude Code hooks** | on every matching tool call / turn end | Claude Code (configured in `~/.claude/settings.json` + `.claude/settings.local.json`; the SDK host adds its own in `iris_body_host.py`) | allow / deny with a reason, or a rewake | in the model's context (deny reason), and the hook's own log |
+| **Startup checks** | each start | `iris_supervise.sh` → gate `~/iris_start.sh` → `start_iris_linux.sh` | exit codes | `state/supervise.log`, `state/launcher_boot.log` |
+| **Health snapshot** 🐧 | every 60 s, **outside** the model's process tree | `iris-watchdog.timer` → `scripts/server/iris_watchdog.py` → `scripts/server/health_snapshot.py` | one entry per subsystem: `ok/warn/red/off/parked/n/a` | `state/health/now.json` (+ one line in `state/health/history.jsonl`) |
+| **In-process verdict** | on demand | MCP tool `iris_health` → `brain/iris_health_probes.compute_health()` | `verdict: ok/degraded/down` + per-probe `state` | tool result |
+| **Integrity / aging** 🐧 | hourly / every 30 min (timers) | `scripts/server/state_integrity.py`, `scripts/server/aging_probe.py` | torn writes and NUL bytes in state + memory files; RSS/thread/fd trend per long-lived process | `state/health/integrity.json`, `state/health/aging.json` |
+| **Self-check** | every 6 h (a recurring prompt) + by hand | the model runs `scripts/server/selfcheck.sh` and the MCP-side checks | `✓` / `⚠` lines + one `BASELINE` row | the model reads it and acts / reports |
+| **Regression gate** 🐧 | before a risky change lands | `scripts/server/regress_gate.py [--quick] [--json]` | PASS/FAIL per check vs `state/v3/baselines.json` | exit code + JSON |
+
+### 9.2 Claude Code hooks (in-session gates)
+
+| Event | Script | What it does |
+|---|---|---|
+| `Stop` (`asyncRewake: true`) | `scripts/voice_stop_hook.py` | wakes an idle session when work is pending (§2.1) |
+| `PreToolUse` `Read` | `scripts/hooks/read_image_guard.py` | denies reading an image over 150 KB and replies with a downscale command (a tool result over ~1 MB kills the SDK pipe) |
+| `PreToolUse` `Edit\|Write\|MultiEdit\|NotebookEdit` | `scripts/hooks/lease_guard.py` | for out-of-session helpers only (`IRIS_TASK_ID` set): logs edits to files another task holds. Log-only, never denies |
+| `PostToolUse` / `PreToolUse` on Discord tools | `.claude/settings.local.json` (written by `install_claude_config.py`) | reply bookkeeping + an attachment-download guard |
+| SDK hooks (host only) | `iris_body_host.py` `_inbox_hooks()` | mid-turn inbox checkpoint, guest-turn tool guard, lease check |
+
+**Hook contract** (Claude Code): the event arrives as JSON on **stdin** (`tool_name`, `tool_input`, …).
+- Allow: exit 0 and print nothing.
+- Deny a tool call: print
+  `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "<why + what to do instead>"}}`
+  and exit 0. The reason is shown to the model, so make it an instruction.
+- Stop-hook rewake: print the wake text and exit 2.
+- **Fail open:** wrap everything in `try/except` → exit 0. A broken guard must never block work.
+- Register it in `~/.claude/settings.json` under `hooks.<Event>[] = {matcher, hooks:[{type:"command", command, timeout}]}`.
+  `install_claude_config.py` shows how to merge an entry idempotently.
+
+### 9.3 Startup checks
+
+- **One instance only:** `start_iris_linux.sh` takes an flock on `.tmp/launcher.lock` (exit 10 if held) and refuses
+  without `IRIS_START_GATE`. `iris_runtime.py` holds its own exclusive lock and probes :5876. The 🪟 path uses
+  `scripts/launcher_claim_ownership.py` (exit ≥10 = a healthy instance already owns cognition).
+- **Failover gate (two machines):** the full `~/iris_start.sh` refuses (exit 5–7) when the *other* machine's
+  heartbeat is fresh, so two copies of the entity never run at once. The supervisor treats exit 4–7/10 as
+  "stop, don't loop".
+- **Restart budget:** the supervisor restarts at most `IRIS_MAX_RESTARTS` per hour, then stands down. The watchdog
+  notices "supervisor not running while it should be" and alerts.
+- **Boot grace:** `health_snapshot.py` reports stack failures as `warn` for `BOOT_GRACE_S` (600 s) after a start,
+  because voice/camera/models take minutes. `iris-integrity` runs 4 min after each supervised start.
+- **Wedge detection:** the runtime writes `state/runtime_loop_heartbeat.json` every ~5 s. If the process is alive but
+  the heartbeat is stale, the watchdog touches `.tmp/restart_cc.flag` (alive-but-hung was nobody's job before).
+
+### 9.4 The health snapshot contract (`scripts/server/health_snapshot.py`) 🐧
+
+A probe is a function `probe_<name>(ctx) -> dict` registered in the `PROBES` dict.
+
+- **Input `ctx`:** `root`, `now`, `live` (is `~/LIVE` present, i.e. *should* the stack be running?), `in_grace`
+  (inside the boot window), `voice_off`, `quiet`, … Read files and ports. **stdlib only**: no torch, chromadb or
+  GPU, because it runs every minute from a CPU-only timer.
+- **Output:** `_r(status, probe, error=None, age=None, **detail)`, where `status` ∈ `ok | warn | red | off | parked | n/a`
+  and `probe` is a sentence saying *what was actually exercised* (so a green is auditable). Use
+  `_stack_red(ctx, probe, error)` for things the stack owns: it returns `off` without `~/LIVE`, `warn` during
+  grace, and `red` otherwise.
+- **Safety:** each probe runs in its own thread with `PROBE_TIMEOUT_S` (8 s). A probe that raises or hangs turns
+  only *its* entry red. The file is written atomically.
+- **Where results go:** `state/health/now.json` → printed by `selfcheck.sh` (every non-ok entry), read by
+  `regress_gate.py` (no red in 24 h of `history.jsonl`), and, if opted in, a red triggers an incident bundle
+  (`scripts/server/incident.py`).
+
+### 9.5 The in-process verdict (`brain/iris_health_probes.py`)
+
+`iris_health` used to report "ok" because an object existed (`_tts is not None`): a **false green**. The probes in
+`brain/iris_health_probes.py` exercise the thing instead (tick loop advancing, fresh camera frame, memory read +
+write, voice ports accepting). Each returns `_mk(name, state, detail, probe)` with `state` ∈
+`ok | degraded | down | disabled | unknown`. `compute_health()` takes the **worst non-disabled probe in `_CRITICAL`**
+as the verdict, and stamps `false_green_guard: True`.
+
+The guard is **`scripts/test_health_adversarial.py`**: it *takes each subsystem away* (a dead port, a stale file,
+an unwritable dir) and asserts the probe goes red. It also asserts that a deliberately-off subsystem reports
+`disabled` and does not drag the verdict. A new probe must ship with its own adversarial case.
+
+### 9.6 The self-check (`scripts/server/selfcheck.sh`) and the recurring prompt
+
+- `selfcheck.sh` collects every shell-side check into one compact report. It defines `ok() { echo "✓ $*"; }` and
+  `warn() { echo "⚠ $*"; }`, and each check is one line ending in one of them. It covers one instance running,
+  the model actually running (read from the live process args, not the config), units, listening ports, the health
+  snapshot (stale > 180 s is itself a ⚠), integrity, and a `BASELINE` row of GPU/RAM/disk/RSS that you append to
+  a log to see trends.
+- The **recurring prompt** is a Claude Code cron (`CronCreate`) every 6 h. Its prompt is a **one-line pointer to a
+  file** (`scratch/self_cron_prompt_live_linux.txt`, git-ignored), so editing the file changes the check without
+  re-creating the cron. The file says: run `selfcheck.sh`, run the MCP-side checks (`iris_health`, …), fix what's
+  fixable, report the rest. ⚠ Session crons die with the session, so the post-restart routine must re-create it
+  and note its id in memory.
+- Rule learned the hard way: **audit the checks, not just what they report.** A check that can never fail (wrong
+  path, never-enabled timer, cached field) is worse than none. When you add a check, break the thing once and see
+  the ⚠.
+
+### 9.7 Worked example: adding one check end to end ("memory has stopped growing")
+
+1. **Health snapshot** (minute-by-minute, outside the model). `probe_storage` already exists. A new one looks like:
+
+   ```python
+   def probe_notes_dir(ctx: dict) -> dict:
+       p = ctx["root"] / "state" / "iris_memory.jsonl"
+       probe = "age of the last write to state/iris_memory.jsonl (warn > 3 d)"
+       if not p.exists():
+           return _r("red", probe, "memory log missing")
+       age = ctx["now"] - p.stat().st_mtime
+       return _r("ok" if age < 3 * 86400 else "warn", probe, None if age < 3 * 86400 else "no new memory in 3 d", age=age)
+
+   PROBES["notes_dir"] = probe_notes_dir     # or add the key to the PROBES dict literal
+   ```
+   Run `python scripts/server/health_snapshot.py --print`. The new entry appears, and `selfcheck.sh` shows it
+   whenever it isn't `ok`.
+2. **In-process verdict** (only if the model should treat it as critical): write `probe_x()` returning `_mk(...)`
+   in `brain/iris_health_probes.py`, add it to the list in `compute_health()` (or pass it as `extra_probes`), add
+   its name to `_CRITICAL` if it should gate the verdict, and add a "take it away → expect red" case to
+   `scripts/test_health_adversarial.py`.
+3. **Self-check line** (cheap shell probe, same idea):
+   `find $R/state/iris_memory.jsonl -mtime -3 | grep -q . && ok "memory log written in the last 3 d" || warn "no new memory in 3 d"`
+4. **Hook** (if the check should *prevent* an action, not just report it): a `PreToolUse` script per §9.2, e.g. deny
+   `Write` into `state/` when the disk is ≥ 98%.
+5. **Prove it:** point the probe at a missing or old file (`touch -d '5 days ago' …` on a copy), and confirm you get red/⚠. A check you have
+   never seen fail is unverified.

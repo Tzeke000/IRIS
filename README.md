@@ -6,7 +6,7 @@ companion, called **Iris** (she/her). The model is the mind; this repo is everyt
 
 > **Building your own?** Read **[docs/BUILD_YOUR_OWN.md](docs/BUILD_YOUR_OWN.md)**: startup chain, how messages
 > reach the model, memory in depth, the orb app, watching the live session, the PC-control bridge, tools/helpers,
-> and a **renaming checklist**. Every section stands alone, so you can lift one module without the rest.
+> a **renaming checklist**, and the **self-check / health / hook system**. Every section stands alone, so you can lift one module without the rest.
 
 > **Naming holdovers.** The harness started life as "Ava" and was then forked as "Wren". Iris is a sibling entity
 > built on the same architecture. So the code says `ava_*`, `wren_*` and `iris_*` interchangeably. They all
@@ -97,6 +97,7 @@ In the simpler **CLI mode** a plain `claude` session is woken between turns by t
 | **Startup + supervision** | systemd → tmux → supervisor → gate → launcher; restart flag | `scripts/server/systemd/iris-stack.service`, `iris_supervise.sh`, `start_iris_linux.sh`, `install_claude_config.py` | systemd, tmux | Guide §1 |
 | **Live session view** | attach to the running session | tmux `iris`, `scripts/zorin_launcher/iris_console.sh` | tmux | Guide §5 |
 | **PC control** | screen/mouse/keys/apps on Windows; SSH bridge from a server | `iris_runtime.py` screen/mouse tools, `tools/system/computer_use.py`, `brain/windows_use/`, `scripts/desktop_bridge.py` | pywinauto, uiautomation, OpenSSH | Guide §6 |
+| **Health + self-checks** | checks that EXERCISE each subsystem: health snapshot every 60 s, `iris_health` verdict with a false-green guard, `selfcheck.sh`, Claude Code hooks, startup gates | `scripts/server/health_snapshot.py`, `iris_watchdog.py`, `selfcheck.sh`, `brain/iris_health_probes.py`, `scripts/hooks/` | stdlib, systemd timer | add one probe function. Guide §9 |
 | **Helpers / jobs** | out-of-session Claude workers and detached jobs that report back | `scripts/server/helper.sh`, `worker.py`, `bgjob.sh`, `job_notify.sh` | systemd user units | Guide §7.4 |
 | **Web** | search + fetch | `tools/web/web_search.py`, `web_fetch.py` | `requests` | copy as is |
 | Voice | VAD + whisper ears, Fish S2 Pro / Piper mouth | `voice/`, `scripts/server/mouth_launch.sh` | CUDA GPU | `voice/voice_runbook.md` |
