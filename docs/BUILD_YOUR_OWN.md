@@ -10,7 +10,8 @@ The entity in this repo is called **Iris**. Wherever you see `iris_*` (or the ol
 > server (systemd + tmux). The Windows launchers are the older, tower-era path. They are kept and still work on a
 > Windows PC, but they get less testing.
 
-Contents
+**Contents**
+
 0. [Quick start: a minimal companion you can run today](#0-quick-start-a-minimal-companion-you-can-run-today)
 1. [Startup chain](#1-startup-chain)
 2. [The cognition host: how messages reach the model](#2-the-cognition-host-how-messages-reach-the-model)

@@ -79,8 +79,8 @@ In the simpler **CLI mode** a plain `claude` session is woken between turns by t
 | [`CLAUDE.md`](CLAUDE.md) | the session's operating manual: where things are, the rules that gate output |
 | [`docs/`](docs/) | design docs. **Start with** [`BUILD_YOUR_OWN.md`](docs/BUILD_YOUR_OWN.md), [`ROADMAP.md`](docs/ROADMAP.md) (what's live / next), [`ARCHITECTURE_V3.md`](docs/ARCHITECTURE_V3.md) (as-built process map), [`JARVIS_TOOLS.md`](docs/JARVIS_TOOLS.md), [`WINDOWS_USE_INTEGRATION.md`](docs/WINDOWS_USE_INTEGRATION.md) |
 | [`tests/`](tests/) | pytest suites |
-| [`vr/`](vr/) | the VR world body (separate project) |
-| [`state/`](state/), `memory/`, `profiles/` | runtime data, Chroma store, people/things cards. **All git-ignored** |
+| [`vr/`](vr/) | early v0 Godot/OpenXR presence scene (the full VR world is a separate repo) |
+| `state/`, `memory/`, `profiles/` | runtime data, Chroma store, people/things cards. **Git-ignored** (`state/` keeps a few tracked stubs) |
 | `start_iris*.sh` / `start_iris*.bat` | entry launchers (Linux / Windows), see the guide §1 |
 
 ### Directory tree (tracked files)
