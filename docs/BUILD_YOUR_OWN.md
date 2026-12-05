@@ -629,7 +629,13 @@ sequenceDiagram
   (a voice "build me X" command).
 - There is no MCP tool that spawns a session. Helpers are started from the shell.
 
-**Minimal version to copy:** `systemd-run --user --unit=companion-job-X bash -c '<cmd>; python -c "from brain import iris_llm; iris_llm.submit(...)"'`.
+**Minimal version to copy** (run from the repo root so `brain` imports):
+
+```bash
+systemd-run --user --unit=companion-job-X --working-directory="$PWD" bash -c \
+  'long_command; rc=$?; python -c "from brain import iris_llm; iris_llm.submit(\"[JOB DONE] X rc=$rc\", kind=\"job_done\")"'
+```
+
 That gives you a detached job that wakes the model when it ends.
 
 ---
@@ -648,7 +654,7 @@ Work top to bottom. Items marked **must** break or mislead if left alone. **Opti
 - [ ] `scripts/iris_cold_wake_msg.local.txt` (git-ignored): the first message after a cold start.
 
 **Plumbing (must, if you rename the repo/folders)**
-- [ ] Repo folder: the memory notes dir is derived from the repo path (`~/.claude/projects/<path with non-alphanumerics → '->/memory/`). If you move the repo, copy that folder to the new key or set `IRIS_MEMORY_DIR`. ([`scripts/server/rename_to_iris.sh`](../scripts/server/rename_to_iris.sh) is a worked example of a move.)
+- [ ] Repo folder: the memory notes dir is derived from the repo path (`~/.claude/projects/<repo path with every non-alphanumeric turned into ->/memory/`). If you move the repo, copy that folder to the new key or set `IRIS_MEMORY_DIR`. ([`scripts/server/rename_to_iris.sh`](../scripts/server/rename_to_iris.sh) is a worked example of a move.)
 - [ ] [`.mcp.json`](../.mcp.json) server key `"iris"` and `FastMCP("iris", …)` in [`iris_runtime.py`](../iris_runtime.py): these set the tool prefix
       `mcp__iris__…`. If you rename, grep `mcp__iris__` (hooks, [`CLAUDE.md`](../CLAUDE.md), prompts) and update every match.
 - [ ] systemd units `scripts/server/systemd/iris-*.service` and `scripts/server/iris-*.{service,timer}`: unit names
