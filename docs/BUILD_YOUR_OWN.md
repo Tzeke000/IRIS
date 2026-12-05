@@ -1,6 +1,6 @@
 # Build your own companion from this repo
 
-This guide is for someone building their own AI companion (call it `<your-name>`, e.g. "Jarvis") who wants to
+This guide is for someone building their own AI companion (call it `<your-name>`) who wants to
 **copy parts of this repo** rather than run it as-is. Every section stands alone: read the one you need.
 
 The entity in this repo is called **Iris**. Wherever you see `iris_*` (or the older `ava_*` / `wren_*`), read it as
@@ -11,6 +11,7 @@ The entity in this repo is called **Iris**. Wherever you see `iris_*` (or the ol
 > Windows PC, but they get less testing.
 
 Contents
+0. [Quick start: a minimal companion you can run today](#0-quick-start-a-minimal-companion-you-can-run-today)
 1. [Startup chain](#1-startup-chain)
 2. [The cognition host: how messages reach the model](#2-the-cognition-host-how-messages-reach-the-model)
 3. [Memory, in depth](#3-memory-in-depth)
@@ -21,6 +22,86 @@ Contents
 8. [Renaming checklist: make it yours](#8-renaming-checklist-make-it-yours)
 9. [Self-checks, health and startup checks](#9-self-checks-health-and-startup-checks-the-extensible-check-system)
 10. [Optional subsystems: eyes, ears, mouth, mood, monologue, siblings, Vector, VR, little brain, backups](#10-optional-subsystems-pick-what-you-want)
+
+---
+
+## 0. Quick start: a minimal companion you can run today
+
+The smallest useful build is **Claude Code + one MCP server holding memory and time + a [`CLAUDE.md`](../CLAUDE.md)**. The server
+below is built from four modules of this repo. It was run against this commit: it remembers, does semantic
+recall, and reports time and gaps.
+
+**1. The server** (`companion_mcp.py`, next to a checkout of this repo):
+
+```python
+"""companion_mcp.py: a minimal companion MCP server built from IRIS modules (memory + time + transcript)."""
+import sys
+from pathlib import Path
+from mcp.server.fastmcp import FastMCP
+
+IRIS = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()   # a checkout of IRIS (for brain/*)
+BASE = Path(__file__).resolve().parent / "base"                    # where state/ and memory/ go
+sys.path.insert(0, str(IRIS))
+from brain import iris_memory, iris_semantic_memory, iris_time, iris_transcript  # noqa: E402
+
+g = {"BASE_DIR": str(BASE)}
+iris_semantic_memory.configure(BASE)
+mem = iris_memory.bootstrap_iris_memory(g)
+iris_time.bootstrap_iris_time(g)          # starts the 1 Hz heartbeat → base/state/iris_time.json
+iris_transcript.configure(BASE)
+
+mcp = FastMCP("companion")
+
+@mcp.tool()
+def memory_remember(text: str, tags: list[str] | None = None) -> dict:
+    """Save something worth keeping."""
+    return {"ok": True, "entry": mem.add(text, tags=tags, source="mcp")}
+
+@mcp.tool()
+def memory_search(query: str, k: int = 5) -> dict:
+    """Semantic recall (falls back to substring search if chromadb is missing)."""
+    hits = iris_semantic_memory.search(query, k=k) or mem.search(query, limit=k)
+    return {"ok": True, "results": hits}
+
+@mcp.tool()
+def time_check() -> dict:
+    """Current time substrate. Call before saying any time or duration."""
+    iris_time.mark_session_attached()
+    return {"ok": True, "state": iris_time.get_state()}
+
+@mcp.tool()
+def time_awareness() -> dict:
+    """How long since the last session, and what happened in the gap."""
+    return iris_time.time_awareness_report()
+
+if __name__ == "__main__" and "--selftest" not in sys.argv:
+    mcp.run()   # stdio; never print() to stdout in an MCP server
+```
+
+Dependencies: `pip install mcp chromadb` (chromadb is optional: without it, search falls back to substring).
+
+**2. Register it.** Put a [`.mcp.json`](../.mcp.json) in the folder you run `claude` from:
+
+```json
+{ "mcpServers": { "companion": { "type": "stdio",
+    "command": "/path/to/venv/bin/python", "args": ["/path/to/companion_mcp.py", "/path/to/IRIS"] } } }
+```
+
+**3. Give it a manual.** A [`CLAUDE.md`](../CLAUDE.md) in the same folder, loaded on every session:
+
+```markdown
+# You are <your-name>
+Read IDENTITY.md (who you are) and USER.md (who I am) at the start of each session.
+- Before saying any time, duration or "N minutes ago", call time_check.
+- At the start of a session, call time_awareness and tell me how long you were away.
+- Save anything worth keeping with memory_remember. Before answering about the past, use memory_search.
+- Before a restart, write a handoff note to your memory folder (MEMORY.md links to it).
+```
+
+**4. Run** `claude` in that folder. At this point you have persistent memory, a sense of time, and
+cross-session notes (Claude Code's own auto-memory, §3.2). From here, add pieces in this order:
+**orb chat + Stop hook** (§2.1, §2.4) → **the app** (§4) → **tools registry** (§7.2) → **supervision** (§1, §9)
+→ **PC control** (§6) → optional senses (§10).
 
 ---
 
@@ -266,8 +347,8 @@ L3, L4, L6 and L9 are plain Python with no LLM in them. You can lift them as the
 ### 3.2 L1: the notes cascade (how the model remembers across sessions)
 
 This layer uses a stock Claude Code feature, not code in this repo. Claude Code keeps one memory folder per
-project path. The path is encoded by turning every non-alphanumeric character into `-`. `/home/me/JARVIS`
-becomes `~/.claude/projects/-home-me-JARVIS/memory/`. [`brain/iris_paths.py`](../brain/iris_paths.py) (`paths.memory_dir`) computes the
+project path. The path is encoded by turning every non-alphanumeric character into `-`. `/home/me/companion`
+becomes `~/.claude/projects/-home-me-companion/memory/`. [`brain/iris_paths.py`](../brain/iris_paths.py) (`paths.memory_dir`) computes the
 same name, and `IRIS_MEMORY_DIR` overrides it.
 
 The folder is organized as a **cascade**. You load a layer only when you need it:
@@ -547,7 +628,7 @@ sequenceDiagram
   (a voice "build me X" command).
 - There is no MCP tool that spawns a session. Helpers are started from the shell.
 
-**Minimal version to copy:** `systemd-run --user --unit=jarvis-job-X bash -c '<cmd>; python -c "from brain import iris_llm; iris_llm.submit(...)"'`.
+**Minimal version to copy:** `systemd-run --user --unit=companion-job-X bash -c '<cmd>; python -c "from brain import iris_llm; iris_llm.submit(...)"'`.
 That gives you a detached job that wakes the model when it ends.
 
 ---

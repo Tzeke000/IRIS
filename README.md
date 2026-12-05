@@ -4,7 +4,8 @@ A **body for a Claude Code session**: memory that survives restarts, a sense of 
 AI's state, voice, camera, PC control, a robot body, and ~220 tools. The session that runs inside it **is** the
 companion, called **Iris** (she/her). The model is the mind; this repo is everything around it.
 
-> **Building your own?** Read **[docs/BUILD_YOUR_OWN.md](docs/BUILD_YOUR_OWN.md)**: startup chain, how messages
+> **Building your own?** Read **[docs/BUILD_YOUR_OWN.md](docs/BUILD_YOUR_OWN.md)**. §0 is a tested ~50-line
+> minimal companion (memory + time over MCP). After that: startup chain, how messages
 > reach the model, memory in depth, the orb app, watching the live session, the PC-control bridge, tools/helpers,
 > a **renaming checklist**, and the **self-check / health / hook system**. Every section stands alone, so you can lift one module without the rest.
 
