@@ -138,10 +138,13 @@ IRIS/
 | **Health + self-checks** | checks that EXERCISE each subsystem: health snapshot every 60 s, `iris_health` verdict with a false-green guard, [`selfcheck.sh`](scripts/server/selfcheck.sh), Claude Code hooks, startup gates | [`scripts/server/health_snapshot.py`](scripts/server/health_snapshot.py), [`iris_watchdog.py`](scripts/server/iris_watchdog.py), [`selfcheck.sh`](scripts/server/selfcheck.sh), [`brain/iris_health_probes.py`](brain/iris_health_probes.py), [`scripts/hooks/`](scripts/hooks/) | stdlib, systemd timer | add one probe function. Guide §9 |
 | **Helpers / jobs** | out-of-session Claude workers and detached jobs that report back | [`scripts/server/helper.sh`](scripts/server/helper.sh), [`worker.py`](scripts/server/worker.py), [`bgjob.sh`](scripts/server/bgjob.sh), [`job_notify.sh`](scripts/server/job_notify.sh) | systemd user units | Guide §7.4 |
 | **Web** | search + fetch | [`tools/web/web_search.py`](tools/web/web_search.py), [`web_fetch.py`](tools/web/web_fetch.py) | `requests` | copy as is |
-| Voice | VAD + whisper ears, Fish S2 Pro / Piper mouth | [`voice/`](voice/), [`scripts/server/mouth_launch.sh`](scripts/server/mouth_launch.sh) | CUDA GPU | [`voice/voice_runbook.md`](voice/voice_runbook.md) |
-| Perception | camera, faces, scene memory | `brain/camera*.py`, `brain/face_*.py`, [`brain/scene_memory.py`](brain/scene_memory.py) | OpenCV, insightface | — |
-| Mood | persistent mood with baselines | [`brain/mood_core.py`](brain/mood_core.py) → `state/iris_mood.json` | stdlib | — |
-| Robot body | Anki/DDL Vector driver, nervous-system daemon | `brain/vector_*.py`, `scripts/vector_*` | rooted Vector | — |
+| Voice *(optional)* | VAD + whisper ears, Fish S2 Pro / Piper mouth | [`voice/`](voice/), [`scripts/server/mouth_launch.sh`](scripts/server/mouth_launch.sh) | CUDA GPU | Guide §10.2–10.3 |
+| Perception *(optional)* | camera, faces, scene memory | `brain/camera*.py`, `brain/face_*.py`, [`brain/scene_memory.py`](brain/scene_memory.py) | OpenCV, insightface | Guide §10.1 |
+| Mood *(optional)* | persistent mood with baselines | [`brain/mood_core.py`](brain/mood_core.py) → `state/iris_mood.json` | stdlib | Guide §10.4 |
+| Robot body *(optional)* | Anki/DDL Vector driver, nervous-system daemon | `brain/vector_*.py`, `scripts/vector_*` | rooted Vector | Guide §10.7 |
+| VR presence *(optional)* | the entity's body in a separate VR game, per-player hearing, sandboxed | [`scripts/server/vr_presence.sh`](scripts/server/vr_presence.sh), [`scripts/vr/vr_hear.py`](scripts/vr/vr_hear.py), [`tools/system/vr_temple_tool.py`](tools/system/vr_temple_tool.py), [`scripts/server/vr_sandbox/`](scripts/server/vr_sandbox/) | the game server | Guide §10.8 |
+| Siblings *(optional)* | letters between several companion instances | [`scripts/sibling_postoffice.py`](scripts/sibling_postoffice.py) (:5877) | FastAPI | Guide §10.6 |
+| Backups *(optional)* | nightly verified, encrypted archive + restore | [`scripts/server/backup_to_tower.sh`](scripts/server/backup_to_tower.sh), [`restore_from_tower.sh`](scripts/server/restore_from_tower.sh) | zstd, age | Guide §10.10 |
 
 ## Run it
 

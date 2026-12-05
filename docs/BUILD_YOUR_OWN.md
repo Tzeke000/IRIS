@@ -20,6 +20,7 @@ Contents
 7. [Tools, the MCP server, web, helpers, other sessions](#7-tools-the-mcp-server-web-helpers-other-sessions)
 8. [Renaming checklist: make it yours](#8-renaming-checklist-make-it-yours)
 9. [Self-checks, health and startup checks](#9-self-checks-health-and-startup-checks-the-extensible-check-system)
+10. [Optional subsystems: eyes, ears, mouth, mood, monologue, siblings, Vector, VR, little brain, backups](#10-optional-subsystems-pick-what-you-want)
 
 ---
 
@@ -754,3 +755,141 @@ an unwritable dir) and asserts the probe goes red. It also asserts that a delibe
    `Write` into [`state/`](../state/) when the disk is ≥ 98%.
 5. **Prove it:** point the probe at a missing or old file (`touch -d '5 days ago' …` on a copy), and confirm you get red/⚠. A check you have
    never seen fail is unverified.
+
+---
+
+## 10. Optional subsystems (pick what you want)
+
+Everything above works with **no** camera, microphone, speaker, robot or VR. The parts below are optional extras,
+and each one can be turned off on its own. The convention is: **a deliberate-off flag file under [`state/`](../state/) means
+"off on purpose"**. Health checks report that as `off` / `disabled`, never as a fault, and nothing tries to heal it.
+
+```mermaid
+flowchart LR
+  subgraph core["Core (copy these)"]
+    RT["iris_runtime.py"] --- HOST["iris_body_host.py"]
+    MEM["memory + time"] --- RT
+    APP["orb app"] --- RT
+  end
+  EYES["Eyes: camera, faces, PTZ head, scene memory"] -.-> RT
+  EARS["Ears: VAD + whisper daemon :8770"] -.-> HOST
+  MOUTH["Mouth: Fish / StyleTTS / Piper :8769"] -.-> HOST
+  MOOD["Mood"] -.-> RT
+  MONO["Inner monologue"] -.-> RT
+  PO["Sibling post-office :5877"] -.-> HOST
+  VEC["Vector robot: nerves + brain server :8772"] -.-> RT
+  VR["VR presence (separate game)"] -.-> RT
+  LB["Little brain (local LLM, parked)"] -.-> VEC
+  BK["Backups"] -.-> MEM
+```
+
+### 10.1 Eyes (camera, faces, head, scene memory)
+- **Does:** camera frames → face ID (InsightFace RetinaFace + ArcFace, CPU fallback) → a PTZ head that turns toward
+  people → a diary of how the room changed (§3, L8) → silent photos of unknown faces.
+- **Files:** [`brain/camera.py`](../brain/camera.py), [`brain/camera_device.py`](../brain/camera_device.py) (finds the webcam by stable id; `IRIS_CAMERA_DEVICE`
+  overrides), [`brain/frame_store.py`](../brain/frame_store.py), [`brain/insight_face_engine.py`](../brain/insight_face_engine.py), [`brain/face_recognizer.py`](../brain/face_recognizer.py),
+  [`brain/visual_attention.py`](../brain/visual_attention.py) (actuator: `IRIS_ATTENTION_ACTUATOR`=auto|v4l2|winrt|fixed), [`brain/attention_arbiter.py`](../brain/attention_arbiter.py),
+  `tools/system/attention_*_tool.py`, [`brain/scene_memory.py`](../brain/scene_memory.py), [`brain/unknown_capture.py`](../brain/unknown_capture.py). Enrolled faces live in
+  `faces/<person>/` (git-ignored).
+- **Runs:** threads inside [`iris_runtime.py`](../iris_runtime.py), so no extra unit and no extra port. The GPU is used through onnxruntime
+  CUDA (CPU fallback).
+- **Off:** `IRIS_UNKNOWN_CAPTURE=0`; the night park `state/eyes_quiet_hours.json`
+  ([`tools/system/eyes_quiet_hours_tool.py`](../tools/system/eyes_quiet_hours_tool.py)); the servo flag `state/attention/servo_deliberately_off.json`.
+- **Gotcha:** the runtime holds the camera exclusively, so probing it from another process fails even when it
+  works. Ask the runtime instead: `GET /api/v1/vision/latest_frame`.
+
+### 10.2 Ears (speech in)
+- **Does:** always-on mic → Silero VAD → faster-whisper `small` (fp16 CUDA / int8 CPU) → voice-ID → a `voice` event
+  on the host queue. There is **no wake word** by design: the orb's mute button is the control.
+- **Files:** [`voice/wren_voice_daemon.py`](../voice/wren_voice_daemon.py) (TCP JSON, :8770, `WREN_VOICE_DAEMON_PORT`), [`voice/wren_voice_core.py`](../voice/wren_voice_core.py),
+  [`voice/wren_listen.py`](../voice/wren_listen.py), voice-ID [`voice/wren_voiceid.py`](../voice/wren_voiceid.py), streaming ASR [`voice/iris_stream_asr_server.py`](../voice/iris_stream_asr_server.py) (own venv,
+  unix socket). Remote mic: [`scripts/mic_source.py`](../scripts/mic_source.py) (on the PC) + [`voice/net_audio.py`](../voice/net_audio.py).
+- **Units:** `iris-ears` ([unit](../scripts/server/systemd/iris-ears.service); runs behind [`gpu_admit.py`](../scripts/server/gpu_admit.py)),
+  `iris-stream-asr`.
+- **Off:** `scratch/voice_control.json` `{"mic_muted": true}` (and `"stream_asr": "off"`), or `state/voice_deliberately_off.json`.
+  If `IRIS_MIC_SOURCE` is unset, the local mic is used.
+- Runbook: [`voice/voice_runbook.md`](../voice/voice_runbook.md).
+
+### 10.3 Mouth (speech out)
+- **Does:** a warm TTS server that can be stopped mid-sentence (barge-in). The host streams the reply to it sentence
+  by sentence.
+- **Files:** [`voice/wren_fish_server.py`](../voice/wren_fish_server.py) (Fish S2 Pro voice clone, ~9 GB VRAM), [`voice/wren_styletts_server.py`](../voice/wren_styletts_server.py)
+  (~1.7 GB, the fallback engine), Piper via [`brain/tts_worker.py`](../brain/tts_worker.py). [`scripts/server/mouth_launch.sh`](../scripts/server/mouth_launch.sh) picks the engine
+  from `~/.config/iris/mouth_engine` and falls back to StyleTTS2 if Fish dies twice in 10 min.
+  [`scripts/server/mouth_switch.sh`](../scripts/server/mouth_switch.sh) switches engines.
+- **Unit/port:** `iris-mouth` ([unit](../scripts/server/systemd/iris-mouth.service)), :8769.
+- **Where the sound plays:** `IRIS_AUDIO_SINK` → [`scripts/audio_sink.py`](../scripts/audio_sink.py) on the PC (:8775, raw f32 PCM over TCP),
+  spawned by the orb app. ⚠ If the app is closed, `voice_speak` still returns ok but nothing plays.
+  `voice_delivery_check` and [`selfcheck.sh`](../scripts/server/selfcheck.sh) catch this.
+- **Off:** `scratch/voice_control.json` `mouth_muted: true`. Quiet hours: [`scripts/server/voice_quiet_hours.sh`](../scripts/server/voice_quiet_hours.sh) runs
+  every 5 min ([`iris-quiet-hours.timer`](../scripts/server/systemd/iris-quiet-hours.timer)), uses the window in `state/voice_quiet_hours.json`, and writes or removes
+  `state/voice_deliberately_off.json` (only a flag it set itself).
+
+### 10.4 Mood
+- **Does:** a weighted emotion state that decays toward a baseline and is nudged by turns, perception and the
+  `feel` tool. The orb's colour, shape and pulse come from it.
+- **Files:** [`brain/mood_core.py`](../brain/mood_core.py) → `state/iris_mood.json` (atomic writes); [`brain/mood_influence.py`](../brain/mood_influence.py),
+  [`tools/system/mood_tune.py`](../tools/system/mood_tune.py). Orb mapping: `GET /api/v1/snapshot` → [`apps/ava-control/src/orbDerive.ts`](../apps/ava-control/src/orbDerive.ts)
+  (`EMOTION_VISUALS` table; blends toward the strongest secondary emotion, capped at 0.45). See also
+  [`docs/ORB_COLOR_LEGEND.md`](ORB_COLOR_LEGEND.md).
+- **Runs:** in-process, on a heartbeat tick from [`brain/iris_bootstrap.py`](../brain/iris_bootstrap.py). Cheap to keep.
+
+### 10.5 Inner monologue
+- **Does:** when idle, it reads perception, mood and the last topic, then asks the model for one thought
+  (`iris_llm.reflect`) about every 15 min (minimum 10, never silent longer than 60). It skips overnight idle.
+- **Files:** [`brain/iris_inner_monologue.py`](../brain/iris_inner_monologue.py) → `state/iris_inner_monologue.jsonl`. ([`brain/inner_monologue.py`](../brain/inner_monologue.py) is an
+  older Ollama version.)
+- **Cost:** model tokens. Turn it down or off if that matters to you.
+
+### 10.6 Sibling post-office (agent-to-agent letters)
+- **Does:** a small FastAPI service where several companion instances (on different machines) exchange letters and
+  chat. Letters reach the host as source `letter` (priority 5).
+- **Files:** [`scripts/sibling_postoffice.py`](../scripts/sibling_postoffice.py) (:5877, HTML at `/`, shared secret header `X-Sibling-Secret`),
+  [`scripts/postoffice_monitor.py`](../scripts/postoffice_monitor.py), [`scripts/sibling_letter_cli.py`](../scripts/sibling_letter_cli.py); Windows starter [`start_postoffice_stack.bat`](../start_postoffice_stack.bat).
+  Inbox: `state/iris_sibling/inbox/`.
+- **Off:** don't run the units. You only need this if you run more than one entity.
+
+### 10.7 Vector robot body
+- **Does:** an Anki/DDL Vector (rooted, running wire-pod) becomes a body. Its senses arrive as events, its
+  voice questions go to the brain, and the model can drive it.
+- **Files:** [`scripts/vector_inhabit_daemon.py`](../scripts/vector_inhabit_daemon.py) (the "nerves", ~5 Hz senses), [`scripts/vector_brain_server.py`](../scripts/vector_brain_server.py)
+  (OpenAI-compatible `/v1/chat/completions` on :8772 for wire-pod), [`scripts/little_pilot.py`](../scripts/little_pilot.py), `brain/vector_*.py`
+  (pilot, planner, map, odometry, vision …), `tools/system/vector_*` tools. Docs: [`docs/VECTOR_DEV_UNLOCK_RUNBOOK.md`](VECTOR_DEV_UNLOCK_RUNBOOK.md),
+  [`docs/VECTOR_PILOT_DESIGN.md`](VECTOR_PILOT_DESIGN.md).
+- **Units:** `iris-vector-nerves`, `iris-vector-brain`, `iris-wirepod`.
+- **Off:** `state/vector_deliberately_off.json`, `state/wirepod_deliberately_off.json`; motion gated by `IRIS_VECTOR_MOVE_OK`.
+
+### 10.8 VR presence
+- **Does:** a headless game client acts as the entity's body in a self-hosted multiplayer VR world, with
+  per-speaker hearing. The game itself is in a **separate repository**. [`vr/iris_home/`](../vr/iris_home/) here is only the early
+  v0 Godot/OpenXR scene.
+- **Files:** `scripts/server/vr_presence.sh on|off|status` (body + ears + mood mirror together),
+  [`scripts/vr/vr_hear.py`](../scripts/vr/vr_hear.py) (unit `iris-vr-hear`, whisper per player → `state/vr_temple/heard.jsonl`),
+  [`tools/system/vr_temple_tool.py`](../tools/system/vr_temple_tool.py) (see / move / speak / act through a localhost control socket),
+  [`scripts/server/vr_sandbox/`](../scripts/server/vr_sandbox/) (the body runs as its own locked-down system user with an egress firewall:
+  [`apply.sh`](../scripts/server/vr_sandbox/apply.sh) / [`verify.sh`](../scripts/server/vr_sandbox/verify.sh) / [`rollback.sh`](../scripts/server/vr_sandbox/rollback.sh)).
+- **Off by default:** `state/vr_temple/presence_deliberately_off.json`. It runs only while someone is in VR.
+
+### 10.9 Little brain (local LLM), parked
+- A fine-tuned small local model (Ollama) that once ran the robot in real time while the main model was busy.
+  **Parked since 2026-08-27** (`state/little_brain/pilot_deliberately_off.json`). Training/eval scripts:
+  [`scripts/little_brain_finetune.py`](../scripts/little_brain_finetune.py), [`scripts/eval_little_brain.py`](../scripts/eval_little_brain.py), `scripts/little_brain_corpus_v*.py`.
+  When parked, [`vector_brain_server.py`](../scripts/vector_brain_server.py) sees the flag and replies with a canned fallback.
+
+### 10.10 Backups and restore 🐧
+- [`scripts/server/backup_to_tower.sh`](../scripts/server/backup_to_tower.sh) ([`iris-backup.timer`](../scripts/server/iris-backup.timer), nightly) writes one `tar.zst` per night: [`state/`](../state/),
+  memory and identity (required: the run fails if any is missing), plus faces and profiles. SQLite is copied with the
+  backup API, a sha256 manifest goes inside, `age` encryption is optional, and [`scripts/server/backup_retention.py`](../scripts/server/backup_retention.py)
+  prunes old archives. The target host comes from git-ignored config.
+- `scripts/server/restore_from_tower.sh --list | --into DIR | --live --yes`: fetch → check sha → decrypt →
+  `zstd -t` → extract → check manifest → SQLite `integrity_check`. Full procedure: [`docs/RESTORE_RUNBOOK.md`](RESTORE_RUNBOOK.md).
+- **Back up your memory folder too** (Claude Code auto-memory lives outside the repo, §3.2).
+
+### 10.11 V3 infrastructure (advanced)
+- **Event store** [`brain/iris_events.py`](../brain/iris_events.py) → `state/v3/events.sqlite`: every input's lifecycle
+  (received → admitted → assigned → running → output_pending → verified → committed), fenced task claims, file
+  leases. It runs as a shadow copy today (`IRIS_V3_EVENTS=1`). Read [`docs/ARCHITECTURE_V3.md`](ARCHITECTURE_V3.md) §2.4.
+- **Workers** [`scripts/server/worker.py`](../scripts/server/worker.py): transient systemd units in [`iris-workers.slice`](../scripts/server/systemd/iris-workers.slice) with per-job memory and
+  time caps and admission from measured peaks (`state/workers/jobs.sqlite`). Helpers (§7.4) are built on it.
+- **GPU admission** [`scripts/server/gpu_admit.py`](../scripts/server/gpu_admit.py): checks free VRAM plus a 1 GiB reserve before a model loads. Core
+  units back off and retry, then start anyway after 20 min. Decisions go to `state/health/gpu_admission.jsonl`.
