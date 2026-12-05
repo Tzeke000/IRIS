@@ -247,7 +247,7 @@ The harness was originally Ava-shaped (avaagent.py + brain/* + state/). Iris run
 
 | Module | Role |
 |---|---|
-| `iris_runtime.py` | Main MCP server. ~40 tools — voice, chat, memory, time_awareness, screen_grab, list_windows, plan_create, etc. |
+| `iris_runtime.py` | Main MCP server. ~84 MCP tools (+ ~140 hot-reload tools in `tools/`) — voice, chat, memory, time_awareness, screen_grab, list_windows, plan_create, etc. |
 | `brain/iris_paths.py` | Single source of truth for all flag/state paths. Import `from brain.iris_paths import paths`. |
 | `brain/iris_bootstrap.py` | Orchestrates the full L0–L4 wiring. Called once from iris_runtime._eager_init_engines. |
 | `brain/iris_time.py` | 1Hz heartbeat + time_awareness substrate. State at `state/iris_time.json`. |
