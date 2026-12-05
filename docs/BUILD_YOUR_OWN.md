@@ -601,6 +601,90 @@ Helpers around B (🐧): [`scripts/server/tower_screen.sh`](../scripts/server/to
 **For a server-hosted AI that drives a home PC, B is the piece to copy.** Rename the task, and keep the action
 allow-list.
 
+### 6.1 Code first, eyes second
+
+The rule this repo settled on: **drive the PC with code whenever the OS offers an API, and fall back to "look at
+the screen and click" only when nothing else works.** Code paths are exact, repeatable and cheap. A click from
+a screenshot is a guess at pixel coordinates.
+
+```mermaid
+flowchart TD
+  ASK["the model wants something done on the PC"] --> Q1{"is there a command for it?<br/>(launch, URL, volume, media, a script)"}
+  Q1 -->|yes| PS["run code on the PC<br/>remote_ps.sh / desktop_bridge pc,open / pc tool"]
+  Q1 -->|no| Q2{"is it a control in a window?"}
+  Q2 -->|yes| UIA["UI Automation<br/>find the element by name/role → Invoke"]
+  Q2 -->|no / UIA can't see it| VIS["vision fallback<br/>screenshot → read coordinates → click / type"]
+  PS --> CHECK["verify: new window? value changed? fresh screenshot"]
+  UIA --> CHECK
+  VIS --> CHECK
+```
+
+**Code-first tools** (all of them end in a Windows API):
+
+| Need | Tool | How it is built |
+|---|---|---|
+| Run anything on the PC from the server | [`scripts/server/remote_ps.sh`](../scripts/server/remote_ps.sh) `HOST FILE.ps1` | `scp` the script, then `ssh HOST powershell -NoProfile -ExecutionPolicy Bypass -File …`. No quoting through two shells |
+| Open an app | `open_app` (MCP), `cu_open_app` (registry) | [`brain/windows_use/primitives.py`](../brain/windows_use/primitives.py): PowerShell `Start-Process` → Win-key search typed with `uiautomation.SendKeys` → `pywinauto Application.start`. [`retry_cascade.py`](../brain/windows_use/retry_cascade.py) tries the three in order, 3 attempts with 250/500/1000 ms back-off, and only counts success if a **new** window appears |
+| Open a URL on the user's screen from the server | [`scripts/server/tower_open_url.sh`](../scripts/server/tower_open_url.sh) | ssh can't show windows (see 6.3), so it creates a one-shot **interactive** scheduled task that opens a `.url` file with `explorer.exe`. Accepts http(s) only |
+| Find / focus a window | `list_windows`, `focus_window` | `EnumWindows` over ctypes; focus uses `AttachThreadInput` + `SetForegroundWindow`, because Windows refuses a plain foreground request from a background process |
+| Click a button by name | `cu_click` | UI Automation tree search (`uiautomation` / `pywinauto` `backend="uia"`), prefers the control's `InvokePattern` over a mouse click |
+| Read a window | `cu_read_window`, `get_window_elements`, `find_element` | the accessibility tree ([`tools/system/accessibility_tool.py`](../tools/system/accessibility_tool.py)) |
+| Type / paste / shortcuts | `type_text`, `paste_at`, `hotkey_at`, `select_all_clear` | clipboard paste by default (reliable for any text), `SendInput` key chords |
+| Volume, per-app volume, media keys | `pc` ([`pc_control_tool.py`](../tools/system/pc_control_tool.py)), `cu_set_volume` | pycaw (Core Audio COM) for volume; WinRT media session control with media-key fallback |
+| Close an app | `close_app`, `cu_close_app` | `WM_CLOSE` to the window, or psutil terminate/kill with `force` |
+
+A UI deny-list ([`brain/windows_use/deny_list.py`](../brain/windows_use/deny_list.py)) protects the identity files and sensitive paths, but it is only
+enforced on the `navigate` action today, not on open/click/type.
+
+### 6.2 The vision fallback
+
+| Tool | How it is built |
+|---|---|
+| `screen_grab` (`monitor`=1 / 2 / all) | PIL `ImageGrab` (or `mss` for one monitor) → base64 PNG to the model |
+| `screen_region_grab` | `ImageGrab.grab(bbox, all_screens=True)`, for a closer look before clicking |
+| `mouse_move`, `mouse_click`, `mouse_position` | ctypes `SetCursorPos` + `mouse_event`, `GetCursorPos` |
+| from the server: [`scripts/server/tower_screen.sh`](../scripts/server/tower_screen.sh) | `desktop_bridge.py submit screenshot` over ssh → `scp` the JPEG back → downscale to ≤ 1000 px |
+
+There is **no OCR or grounding model**: the model reads coordinates off the image itself. The only helpers are
+the accessibility-tree search above (which returns an element's centre), a saved-landmarks store
+([`screen_landmarks_tool.py`](../tools/system/screen_landmarks_tool.py)) and one OpenCV template match that finds the orb app's taskbar icon
+([`brain/app_guide_routes.py`](../brain/app_guide_routes.py)). Two traps if you copy this:
+
+- **Scale.** A downscaled or DPI-scaled screenshot gives coordinates in the wrong space. Return the scale factor
+  with the image and convert before clicking. Only the bridge calls `SetProcessDPIAware` today.
+- **Verify after acting.** Take a fresh screenshot (or check the window list) after every click. A success return
+  from `mouse_click` means the click was sent, not that the right thing happened.
+
+### 6.3 Permissions, Windows
+
+| What | Why it is needed | How it is set up here |
+|---|---|---|
+| OpenSSH Server on the PC + a key | the server reaches the PC at all | key-only login; for an Administrators-group account Windows reads `C:\ProgramData\ssh\administrators_authorized_keys`, not the user's own file. The key is restricted to the server's address (`from=` option) and the PC is reached over a private VPN ([`docs/JARVIS_TOOLS.md`](JARVIS_TOOLS.md)) |
+| **Session 0 isolation** | anything started by ssh or a service runs in session 0 with **no desktop**: it can't see, click or show windows | an on-demand scheduled task with `-LogonType Interactive -RunLevel Limited` runs inside the logged-in user's session ([`desktop_bridge.py`](../scripts/desktop_bridge.py) `install`). Background jobs that should stay invisible (builds, tests) are run from ssh on purpose |
+| User vs admin | input into an **elevated** window is blocked from a non-elevated process (UIPI), and UAC prompts sit on the secure desktop | the bridge runs as the normal user and **detects** a locked screen or UAC prompt (`OpenInputDesktop`) and refuses instead of clicking blind. Elevation is never automated |
+| Folder ACL | the request queue is a file drop, so it must not be writable by others | `icacls /inheritance:r`: only the user, SYSTEM and Administrators |
+| Action allow-list | the bridge is a remote input channel | only `ping, screenshot, monitors, pc, open, click, type, keys`; every request is logged |
+| Firewall | inbound ports on the PC | only ssh (and the post-office port if you run it there); everything else goes over ssh |
+| Python libs | | `pywin32`, `pywinauto`, `uiautomation`, `comtypes` are in [`requirements.txt`](../requirements.txt); `pyautogui`, `pycaw`, `winrt`, `mss` are imported but **not** listed. Install them by hand |
+
+### 6.4 Network watching
+
+This repo does **not** capture or inspect network traffic. What it does watch is *which devices are on the home
+network*, as a presence signal; that is described in §14.2. If you want packet inspection, it would be an
+external MCP server (the optional reverse-engineering server REA, configured per machine and not in the tracked
+[`.mcp.json`](../.mcp.json), has offline pcap-inspection tools), and live capture needs Wireshark's `dumpcap` with capture rights (Npcap
+on Windows, `cap_net_raw` or the `wireshark` group on Linux). None of that is wired into the companion.
+
+### 6.5 Porting PC control
+
+- **macOS (not built):** `open -a App` / `open URL` for launching, AppleScript (`osascript`) or pyobjc
+  Accessibility (`AXUIElement`) in place of UI Automation, `screencapture` or `mss` for screenshots, Quartz events
+  for the mouse. The terminal or Python process needs **Accessibility** and **Screen Recording** permission.
+- **Linux desktop (not built):** `xdotool` / `wmctrl` on X11; on Wayland `ydotool` (needs the `uinput` group)
+  and the compositor's own screenshot portal. AT-SPI is the accessibility tree.
+- Keep the same shape either way: an allow-listed action set, a code path before a vision path, and a check
+  after every action.
+
 ---
 
 ## 7. Tools, the MCP server, web, helpers, other sessions
