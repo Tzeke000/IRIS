@@ -1060,3 +1060,63 @@ Each one below cost real downtime. Each has a guard in the repo you can copy.
 | 12 | **Two copies of the entity** (two machines, or a launcher started twice) | double replies, fights over the mic, the camera and the memory files | launcher flock + the one-instance gate (§9.3) |
 | 13 | Private data in a **public repo** | names, addresses and ids end up in git history | personal data only in git-ignored `*.local.*` / `config/private*` / [`state/`](../state/); [`scripts/privacy_guard.py`](../scripts/privacy_guard.py) runs as pre-commit **and** pre-push hook (install: `python scripts/privacy_guard.py install` or `sh scripts/install_git_hooks.sh`). It reads your own regex list from the git-ignored `config/privacy_guard.local.txt` and **fails closed** if the list is missing |
 | 14 | Health reported from **inside** the thing being checked | when the process wedges, so does its health report | the snapshot runs from a separate timer, outside the process tree (§9.4) |
+
+---
+
+## 12. Platforms: what runs where, and how to port it
+
+**What "tested" means here.** 🐧 = runs today on the Linux server (Ubuntu, systemd, one NVIDIA GPU). 🪟 = ran
+for months on a Windows 11 desktop (the "tower era") and is still in the repo. **Nothing in this repo has been run
+on macOS.** The macOS column says what *should* port and what you would have to replace. Treat all of it as
+untested.
+
+### 12.1 Works-on table
+
+| Module | Linux | Windows | macOS (untested) | Platform-specific part |
+|---|---|---|---|---|
+| MCP server [`iris_runtime.py`](../iris_runtime.py) | ✅ live | ✅ tower-era | should run | the screen/mouse/window/clipboard tools are Windows-only (§6) and simply fail elsewhere |
+| SDK host [`iris_body_host.py`](../iris_body_host.py) | ✅ live | ✅ | should run (pure Python + `claude_agent_sdk`) | none in the host; its launchers are per-OS |
+| Stop hook [`voice_stop_hook.py`](../scripts/voice_stop_hook.py) | ✅ | ✅ | should run | none |
+| Startup + supervision | ✅ systemd + tmux (§1.1) | ✅ `.bat` launchers + Task Scheduler + PowerShell watchdogs (§1.2) | ❌ write a launchd agent | all of it |
+| Memory (notes, JSONL, Chroma) | ✅ | ✅ | should run | Chroma's bundled MiniLM is CPU ONNX, so no GPU is needed |
+| Time substrate, mood, monologue | ✅ | ✅ | should run | none |
+| Orb app [`apps/ava-control/`](../apps/ava-control/) | ✅ (Linux desktop build, talks to the server) | ✅ | Tauri 2 builds on macOS; never built here | the app's own "hands" (`desk_*`) are Windows-only; [`audio_sink.py`](../scripts/audio_sink.py) uses `sounddevice` (PortAudio, cross-platform) |
+| Ears (VAD + faster-whisper) | ✅ CUDA | ✅ CUDA | ❌ no CUDA: use CPU `int8` or an Apple-silicon Whisper port | the mic can be remote: [`scripts/mic_source.py`](../scripts/mic_source.py) on the PC streams to [`voice/net_audio.py`](../voice/net_audio.py) |
+| Mouth (Fish S2 Pro / StyleTTS2) | ✅ CUDA | ✅ (StyleTTS2) | ❌ no CUDA | Piper is the CPU fallback on every OS |
+| Eyes: camera + faces | ✅ V4L2 | ✅ DirectShow | ❌ needs an AVFoundation path in [`brain/camera_device.py`](../brain/camera_device.py) | device discovery is per-OS (`sys.platform == "win32"` branches) |
+| Eyes: PTZ head | ✅ `v4l2-ctl` | ✅ WinRT | ❌ | [`brain/visual_attention.py`](../brain/visual_attention.py) actuators |
+| PC control | the server *drives* a Windows PC over ssh | ✅ the target | ❌ no Mac back end (§6.5) | all of it |
+| Helpers / background jobs (§7.4) | ✅ `systemd-run --user` | ❌ | ❌ | systemd only |
+| Health snapshot + self-check (§9) | ✅ | partial (the in-process verdict only) | ❌ | `scripts/server/*` are bash + systemd timers |
+| Sibling post-office, Vector, VR presence | ✅ | ✅ (post-office, Vector) | untested | Python services; VR is a separate game |
+
+### 12.2 Only a Windows PC
+
+The tower era ran exactly this way, so it is the best-trodden path after Linux.
+
+- **Launch:** [`start_iris_v2.bat`](../start_iris_v2.bat) (SDK host) or [`start_iris.bat`](../start_iris.bat) (CLI). The tracked [`.mcp.json`](../.mcp.json) already holds
+  Windows-style paths. Point them at your venv.
+- **Services and restarts:** Task Scheduler instead of systemd. The repo's PowerShell keepers
+  ([`scripts/iris_watchdog.ps1`](../scripts/iris_watchdog.ps1), `ensure_watchdog.ps1`, `iris_keepalive.ps1`) poll the same `.tmp/restart_cc.flag`.
+- **Run it in your desktop session, not as a service.** A Windows service (or anything started over ssh) runs in
+  session 0 and cannot see or click your desktop. Started from your login, the PC-control tools work directly (§6.1,
+  layer A) and you do not need the ssh bridge at all.
+- **Helpers:** there is no `systemd-run`. Start `claude -p` with `Start-Process` and give it a memory cap with a Job
+  Object if you need one (not built here).
+- **Config files:** write JSON from Python, not PowerShell 5's `Set-Content -Encoding utf8` (it adds a BOM that
+  loaders reject).
+- **GPU voice:** NVIDIA RTX 50-series needs a CUDA 12.8 torch build (see [`CLAUDE.md`](../CLAUDE.md) "Common issues").
+
+### 12.3 Only a MacBook (untested map)
+
+| Linux piece | macOS replacement | Permission you will be asked for |
+|---|---|---|
+| systemd unit + tmux | a launchd agent in `~/Library/LaunchAgents/` (`RunAtLoad`, `KeepAlive`) that runs tmux + the supervisor; tmux from Homebrew | none |
+| `systemd-run --user` helpers | plain background processes (`nohup`, or a launchd job per helper); no cgroup memory cap | none |
+| CUDA whisper / TTS | Whisper on CPU (`int8`) or an Apple-silicon port; Piper for speech | **Microphone** for the terminal / Python that opens the mic |
+| V4L2 camera | OpenCV's AVFoundation back end | **Camera** |
+| Windows PC control | AppleScript (`osascript`), `open -a`, and pyobjc for the accessibility tree | **Accessibility** (to click/type) and **Screen Recording** (to take screenshots), granted per app under System Settings > Privacy & Security |
+| `.bat` / `.ps1` launchers | a small `start_iris_mac.sh` modelled on [`scripts/server/start_iris_linux.sh`](../scripts/server/start_iris_linux.sh) | none |
+
+Claude Code itself, the Agent SDK, the MCP server, memory and the orb app's web UI have no Windows- or
+Linux-specific code in their core paths, so they are the part most likely to work as-is.
