@@ -23,6 +23,7 @@ The entity in this repo is called **Iris**. Wherever you see `iris_*` (or the ol
 8. [Renaming checklist: make it yours](#8-renaming-checklist-make-it-yours)
 9. [Self-checks, health and startup checks](#9-self-checks-health-and-startup-checks-the-extensible-check-system)
 10. [Optional subsystems: eyes, ears, mouth, mood, monologue, siblings, Vector, VR, little brain, backups](#10-optional-subsystems-pick-what-you-want)
+11. [Gotchas learned the hard way](#11-gotchas-learned-the-hard-way)
 
 ---
 
@@ -981,3 +982,26 @@ flowchart LR
   time caps and admission from measured peaks (`state/workers/jobs.sqlite`). Helpers (§7.4) are built on it.
 - **GPU admission** [`scripts/server/gpu_admit.py`](../scripts/server/gpu_admit.py): checks free VRAM plus a 1 GiB reserve before a model loads. Core
   units back off and retry, then start anyway after 20 min. Decisions go to `state/health/gpu_admission.jsonl`.
+
+---
+
+## 11. Gotchas learned the hard way
+
+Each one below cost real downtime. Each has a guard in the repo you can copy.
+
+| # | Trap | What happens | Guard / fix |
+|---|---|---|---|
+| 1 | Anything printed to **stdout** in an stdio MCP server | it corrupts the JSON-RPC stream and the tools vanish | [`brain/stdio_guard.py`](../brain/stdio_guard.py) sends stray `print()` to stderr |
+| 2 | A **tool result over ~1 MB** (a big image `Read`, a huge file dump) | the SDK pipe breaks and the host dies; images wedge it well below 1 MB | [`scripts/hooks/read_image_guard.py`](../scripts/hooks/read_image_guard.py) denies images over 150 KB with a downscale recipe. Write big payloads to disk and return the path |
+| 3 | **Long work inside the live session** (in-session sub-agents, a Bash command that waits) | the host's turn stays open, so every DM/voice/chat waits behind it ("deaf") | run long work out of session: [`scripts/server/helper.sh`](../scripts/server/helper.sh), [`scripts/server/bgjob.sh`](../scripts/server/bgjob.sh) (§7.4) |
+| 4 | **"Running" taken as "healthy"** | a live pid with a dead loop, a port that accepts but never answers, a cached "ok" field | probes that exercise the thing or measure an age (§9). Adversarial test: take it away → must go red |
+| 5 | **Healing something that was turned off on purpose** | the watchdog fights the user (voice back on at night, a servo moving while they sleep) | deliberate-off flag files under [`state/`](../state/); every check reports `off` / `disabled` |
+| 6 | Checking a flag file's **existence** instead of its **content** | `{"off": false}` was read as "off", and the ears slept for weeks | parse the key, and treat a missing file as on, the same way in every reader |
+| 7 | Probing a device the runtime **holds exclusively** (camera) | an outside probe fails and looks like "camera dead" | ask the owner process (`GET /api/v1/vision/latest_frame`) |
+| 8 | Editing `brain/*.py` and expecting it live | the runtime imported the old module, so nothing changes | hot-swap, or restart the stack (with a handoff saved first, §3.2) |
+| 9 | The model's **own sense of time** | confident, wrong durations ("30 minutes ago") | `time_check` before any time statement; the rule lives in [`CLAUDE.md`](../CLAUDE.md) because a note alone doesn't fire |
+| 10 | A **rule stored only in a memory note** | the model doesn't follow it at the moment it matters | output-gating rules go in [`CLAUDE.md`](../CLAUDE.md) or the top of `MEMORY.md` |
+| 11 | **Restart without a handoff** | the new session has no idea what was in flight | pre-restart contract: write `handoff_*.md` and link it from `MEMORY.md`, then touch the restart flag |
+| 12 | **Two copies of the entity** (two machines, or a launcher started twice) | double replies, fights over the mic, the camera and the memory files | launcher flock + the one-instance gate (§9.3) |
+| 13 | Private data in a **public repo** | names, addresses and ids end up in git history | personal data only in git-ignored `*.local.*` / `config/private*` / [`state/`](../state/); [`scripts/privacy_guard.py`](../scripts/privacy_guard.py) runs as pre-commit **and** pre-push hook (install: `python scripts/privacy_guard.py install` or `sh scripts/install_git_hooks.sh`). It reads your own regex list from the git-ignored `config/privacy_guard.local.txt` and **fails closed** if the list is missing |
+| 14 | Health reported from **inside** the thing being checked | when the process wedges, so does its health report | the snapshot runs from a separate timer, outside the process tree (§9.4) |
