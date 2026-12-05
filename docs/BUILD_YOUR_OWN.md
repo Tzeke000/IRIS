@@ -6,7 +6,7 @@ This guide is for someone building their own AI companion (call it `<your-name>`
 The entity in this repo is called **Iris**. Wherever you see `iris_*` (or the older `ava_*` / `wren_*`), read it as
 "the entity's". Section 8 is the rename checklist.
 
-> **Platform tags.** 🐧 = Linux only, 🪟 = Windows only, no tag = both. Today the live system runs on a Linux
+> **Platform tags.** 🐧 = Linux only, 🪟 = Windows only, no tag = both (per-module table and macOS notes: §12). Today the live system runs on a Linux
 > server (systemd + tmux). The Windows launchers are the older, tower-era path. They are kept and still work on a
 > Windows PC, but they get less testing.
 
@@ -24,6 +24,10 @@ The entity in this repo is called **Iris**. Wherever you see `iris_*` (or the ol
 9. [Self-checks, health and startup checks](#9-self-checks-health-and-startup-checks-the-extensible-check-system)
 10. [Optional subsystems: eyes, ears, mouth, mood, monologue, siblings, Vector, VR, little brain, backups](#10-optional-subsystems-pick-what-you-want)
 11. [Gotchas learned the hard way](#11-gotchas-learned-the-hard-way)
+12. [Platforms: what runs where, and how to port it](#12-platforms-what-runs-where-and-how-to-port-it)
+13. [Tools in depth: the catalogue and the top 30](#13-tools-in-depth-the-catalogue-and-the-top-30) (full list: [TOOLS.md](TOOLS.md))
+14. [Who is here: presence, profiles and identity fusion](#14-who-is-here-presence-profiles-and-identity-fusion)
+15. [Blender tooling: making pictures and scenes](#15-blender-tooling-making-pictures-and-scenes)
 
 ---
 
@@ -560,6 +564,34 @@ flowchart LR
 **To lift just "an app that shows the AI's state":** copy [`apps/ava-control/`](../apps/ava-control/) and keep [`api.ts`](../apps/ava-control/src/api.ts), `OrbCanvas.tsx`,
 [`orbDerive.ts`](../apps/ava-control/src/orbDerive.ts), the Chat/Status/Memory components, and on the server `GET /api/v1/snapshot`, `/api/v1/chat*` and
 `/api/v1/memory/*` from [`orb_http.py`](../brain/orb_http.py). Delete the camera/Vector/VR/finetune tabs.
+
+### 4.3 What it looks like: every tab
+
+These screenshots were rendered **headless on the server against a mock backend** with made-up demo data: no
+real chat, camera frame, face, name or room. The app was built with `VITE_OPERATOR_API` pointed at a tiny mock
+HTTP server, opened in headless Chromium (Playwright), and each tab was selected through the app's own
+`GET /api/v1/ui/tab` hook. In the People tab, one built-in label that names the owner was replaced with "Is owner".
+Empty panels are empty because the mock had nothing to show for them.
+
+**The main window** (the orb, live stats along the top, the server/PC link lights, and the chat line):
+
+<img src="img/app/home.jpg" alt="Main window: the orb and status" width="860">
+
+**The panel** (the menu button, top right) holds the tabs, grouped Me / Around me / Workshop / System:
+
+<table>
+<tr><td width="50%"><b>Chat</b>: talk to the companion; the same messages appear in `state/transcript.jsonl`<br><img src="img/app/chat.jpg" alt="Chat tab" width="420"></td><td width="50%"><b>Memory</b>: browse, search and delete entries in the memory log (§3.3)<br><img src="img/app/memory.jpg" alt="Memory tab" width="420"></td></tr>
+<tr><td width="50%"><b>Tools</b>: every registry tool, grouped, with a search box (§7.2, §13)<br><img src="img/app/tools.jpg" alt="Tools tab" width="420"></td><td width="50%"><b>People</b>: who is in front of the camera now, and the person cards (§14)<br><img src="img/app/people.jpg" alt="People tab" width="420"></td></tr>
+<tr><td width="50%"><b>Server</b>: which machine the companion runs on, the server↔PC links, start/console buttons (§5)<br><img src="img/app/server.jpg" alt="Server tab" width="420"></td><td width="50%"><b>Status / Heartbeat</b>: runtime, vision and onboarding state from `GET /api/v1/snapshot`<br><img src="img/app/status.jpg" alt="Status / Heartbeat tab" width="420"></td></tr>
+<tr><td width="50%"><b>Vector</b>: the optional robot body: battery, session, senses (§10.7)<br><img src="img/app/vector.jpg" alt="Vector tab" width="420"></td><td width="50%"><b>Reminders</b>: timed reminders that survive restarts<br><img src="img/app/reminders.jpg" alt="Reminders tab" width="420"></td></tr>
+<tr><td width="50%"><b>PC</b>: volume, per-app volume and now-playing on the desktop PC (§6)<br><img src="img/app/pc.jpg" alt="PC tab" width="420"></td><td width="50%"><b>Plans</b>: long-horizon plans with progress notes<br><img src="img/app/plans.jpg" alt="Plans tab" width="420"></td></tr>
+<tr><td width="50%"><b>Journal</b>: the companion's journal entries<br><img src="img/app/journal.jpg" alt="Journal tab" width="420"></td><td width="50%"><b>Learning</b>: what it learned recently, and known gaps<br><img src="img/app/learning.jpg" alt="Learning tab" width="420"></td></tr>
+<tr><td width="50%"><b>Identity</b>: the identity files (`ava_core/IDENTITY.md`, `SOUL.md`, `USER.md`)<br><img src="img/app/identity.jpg" alt="Identity tab" width="420"></td><td width="50%"><b>Brain</b>: the concept graph (memories, topics, people) as a 3D force graph<br><img src="img/app/brain.jpg" alt="Brain tab" width="420"></td></tr>
+<tr><td width="50%"><b>Models / Brains</b>: what actually thinks: the host model and the parked local model<br><img src="img/app/models.jpg" alt="Models / Brains tab" width="420"></td><td width="50%"><b>Workbench</b>: self-improvement proposals from the self-tests<br><img src="img/app/workbench.jpg" alt="Workbench tab" width="420"></td></tr>
+<tr><td width="50%"><b>Proposals</b>: identity additions the companion proposes, for the owner to approve<br><img src="img/app/proposals.jpg" alt="Proposals tab" width="420"></td><td width="50%"><b>Creative</b>: generated images<br><img src="img/app/creative.jpg" alt="Creative tab" width="420"></td></tr>
+<tr><td width="50%"><b>Finetune</b>: the retired local-model fine-tuning pipeline<br><img src="img/app/finetune.jpg" alt="Finetune tab" width="420"></td><td width="50%"><b>World</b>: weather and maps for any place<br><img src="img/app/world.jpg" alt="World tab" width="420"></td></tr>
+<tr><td width="50%"><b>Debug</b>: every API call the app made, with the raw response<br><img src="img/app/debug.jpg" alt="Debug tab" width="420"></td></tr>
+</table>
 
 ---
 
@@ -1328,8 +1360,8 @@ flowchart LR
     ARP["presence watcher<br/>ARP table + ping sweep, 60 s"] --> DEV{"tracked device<br/>on the LAN?"}
   end
   subgraph cam["Camera (fast, needs a face)"]
-    DET["RetinaFace detect"] --> EMB["ArcFace embedding"] --> FM{"max cosine vs<br/>faces/&lt;person&gt;/ ≥ 0.45"}
-    FM -->|no, frontal, sharp, &lt; 0.30, 5× over 2 s| STR["stranger gate"]
+    DET["RetinaFace detect"] --> EMB["ArcFace embedding"] --> FM{"max cosine vs<br/>gallery faces/person ≥ 0.45"}
+    FM -->|no: frontal, sharp, below 0.30, 5× in 2 s| STR["stranger gate"]
   end
   subgraph mic["Voice (per utterance)"]
     VE["speaker embedding<br/>(WeSpeaker ONNX)"] --> VM{"max cosine vs<br/>enrolled voiceprints ≥ threshold"}

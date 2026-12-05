@@ -1,13 +1,16 @@
 # IRIS: a persistent AI companion harness
 
 A **body for a Claude Code session**: memory that survives restarts, a sense of time, a desktop app that shows the
-AI's state, voice, camera, PC control, a robot body, and ~220 tools. The session that runs inside it **is** the
+AI's state, voice, camera, PC control, a robot body, and a few hundred tools ([full catalogue](docs/TOOLS.md)). The session that runs inside it **is** the
 companion, called **Iris** (she/her). The model is the mind; this repo is everything around it.
 
 > **Building your own?** Read **[docs/BUILD_YOUR_OWN.md](docs/BUILD_YOUR_OWN.md)**. §0 is a tested ~50-line
 > minimal companion (memory + time over MCP). After that: startup chain, how messages
 > reach the model, memory in depth, the orb app, watching the live session, the PC-control bridge, tools/helpers,
-> a **renaming checklist**, and the **self-check / health / hook system**. Every section stands alone, so you can lift one module without the rest.
+> a **renaming checklist**, and the **self-check / health / hook system**. Round 2 added: **SDK host vs plain CLI**
+> (§2.6), **pictures of every app tab** (§4.3), **PC control in depth** with permissions (§6), **what runs on
+> Linux / Windows / macOS** (§12), the **top-30 tools by real use** (§13), **presence + identity fusion** (§14) and
+> the **Blender tooling** (§15). Every section stands alone, so you can lift one module without the rest.
 
 > **Naming holdovers.** The harness started life as "Ava" and was then forked as "Wren". Iris is a sibling entity
 > built on the same architecture. So the code says `ava_*`, `wren_*` and `iris_*` interchangeably. They all
@@ -77,7 +80,7 @@ In the simpler **CLI mode** a plain `claude` session is woken between turns by t
 | [`apps/ava-control/`](apps/ava-control/) | **the orb app**: Tauri 2 + React + three.js desktop app (state, chat, memory, tools, …) |
 | [`ava_core/`](ava_core/) | identity: [`IDENTITY.md`](ava_core/IDENTITY.md), [`SOUL.md`](ava_core/SOUL.md), [`USER.md`](ava_core/USER.md) (private halves are git-ignored `*.local.md`) |
 | [`CLAUDE.md`](CLAUDE.md) | the session's operating manual: where things are, the rules that gate output |
-| [`docs/`](docs/) | design docs. **Start with** [`BUILD_YOUR_OWN.md`](docs/BUILD_YOUR_OWN.md), [`ROADMAP.md`](docs/ROADMAP.md) (what's live / next), [`ARCHITECTURE_V3.md`](docs/ARCHITECTURE_V3.md) (as-built process map), [`JARVIS_TOOLS.md`](docs/JARVIS_TOOLS.md), [`WINDOWS_USE_INTEGRATION.md`](docs/WINDOWS_USE_INTEGRATION.md) |
+| [`docs/`](docs/) | design docs. **Start with** [`BUILD_YOUR_OWN.md`](docs/BUILD_YOUR_OWN.md), [`TOOLS.md`](docs/TOOLS.md) (generated tool catalogue), [`ROADMAP.md`](docs/ROADMAP.md) (what's live / next), [`ARCHITECTURE_V3.md`](docs/ARCHITECTURE_V3.md) (as-built process map), [`JARVIS_TOOLS.md`](docs/JARVIS_TOOLS.md), [`WINDOWS_USE_INTEGRATION.md`](docs/WINDOWS_USE_INTEGRATION.md) |
 | [`tests/`](tests/) | pytest suites |
 | [`vr/`](vr/) | early v0 Godot/OpenXR presence scene (the full VR world is a separate repo) |
 | `state/`, `memory/`, `profiles/` | runtime data, Chroma store, people/things cards. **Git-ignored** (`state/` keeps a few tracked stubs) |
