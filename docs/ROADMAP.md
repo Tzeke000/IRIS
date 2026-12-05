@@ -1,72 +1,94 @@
-# Iris — Roadmap
+# IRIS roadmap
 
-**Repo:** `Tzeke000/Wren-Companion` (Iris's harness; name is a holdover — see README).
-**This document:** what's next, in Iris's current era (Vector body + little-brain + nervous system). Last refreshed **2026-07-25**.
+*Refreshed 2026-12-05 against `git log` and the code. The previous version (2026-07-25) described the Windows-tower
+era, when the Vector robot was the body. That plan is summarized under "Parked / retired" below.
+The as-built system is described in [ARCHITECTURE_V3.md](ARCHITECTURE_V3.md), and the V3 step list is in
+[V3_PHASE_PLANS.md](V3_PHASE_PLANS.md).*
 
-> The pre-2026-07 roadmap was **Ava-era** (dual-brain on an 8 GB laptop, no robot body, no little-brain). That content is historical — see git history and `docs/HISTORY.md`. This file is the live one.
-
-Items are grouped by readiness. Load-bearing current state always lives in memory `MEMORY.md` (CORE) + the READ-FIRST handoffs; this is the durable direction, not the live status.
-
----
-
-## Where things are (2026-07-25)
-
-- **Body:** Iris inhabits a rooted **Vector robot** (WireOS 3.0.1, `ssh root@<vector-ip>`). She reads real sensors, moves, docks, and speaks through it. A **possession daemon** holds `RESERVE_CONTROL` by default. Canonical body model: `profiles/iris/body.md`.
-- **Nervous system (shipped 2026-07-23):** `vector_inhabit_daemon.py` taps every sensor at ~15 Hz → `state/vector/senses_live.json` + `sensor_stream.jsonl` + `latest_frame.jpg`; the `senses_now` tool is her live grounding. Pilot pulses it 1 Hz.
-- **Little-brain:** **`iris-little-v12`** is production (Qwen2.5-7B QLoRA, tool-fluent, escalation ladder), served on **:8772**. A `v14` round is in flight (see below). The two-speed mind (fast little-brain + deep big-Iris via `ask_big_iris`) is live.
-- **Voice:** Kokoro `af_bella` on CUDA, daemon + watchdog. On/off is a deliberate flag.
-- **Ops:** tower auto-start + auto-logon; **Parsec self-heal** (`Iris-Parsec-Heal`) now includes a connectivity probe (2026-07-25); runtime + voice watchdogs; hourly self-maintenance cron (session-scoped, re-created each restart).
+Status words: **live** = running in production · **built** = merged, not yet proven in production ·
+**open** = not started or not finished · **parked** = stopped on purpose, can come back · **retired** = will not come back.
 
 ---
 
-## In flight
+## Where things are now (December 2026)
 
-### Little-brain v14 — live-sensor routing (the current bake target)
-v13 baked identity/lane gains but **regressed in the tool loop**: it routed live-body questions ("what's my voltage right now?") to `memory_search` instead of `senses_now`, looped, and once produced malformed output — so production stayed **v12**. v14 fixes exactly this: live-number → `senses_now`; the facts/rules→memory vs live→senses **contrast**; reach→fail→honest-refuse; anti-loop. Corpus `scripts/little_brain_corpus_v14.py` (x16), dataset rebuilt, `scripts/bake_v14.bat` ready (warmstart from stable v12). Bake via the runtime-down guardian; **flip only after a tool-path eval passes** (`scripts/test_v13_voltage_toolpath.py`).
+| Area | State | Pointers |
+|---|---|---|
+| **Home** | **live**: a Linux server VM with a 32 GB V100. systemd user units, supervised in tmux. The Windows PC is the backup and the network mic/speaker. Cutover was 2026-10-07 | [BUILD_YOUR_OWN.md §1](BUILD_YOUR_OWN.md#1-startup-chain), [`scripts/server/`](../scripts/server/) |
+| **Cognition** | **live**: Agent-SDK body host + Claude Code CLI. One priority queue for voice, orb, Discord, letters, perception and the LLM bridge | [`iris_body_host.py`](../iris_body_host.py) |
+| **Architecture** | **v2 with v3 pieces behind flags**: event-store dual-write, fenced worker tasks, outside-the-tree health snapshot, duplex interrupt tiers, streaming ASR. *v3 has never booted as its own stack* | [ARCHITECTURE_V3.md §0](ARCHITECTURE_V3.md) |
+| **Ears** | **live**: Silero VAD + faster-whisper `small` on CUDA, plus a streaming-ASR sidecar for live words. No wake word, by design | [`voice/`](../voice/) |
+| **Mouth** | **live**: Fish S2 Pro voice clone (one selectable engine). Piper fallback. Plays through the orb app's audio sink on the PC | [`voice/wren_fish_server.py`](../voice/wren_fish_server.py), [`scripts/server/mouth_launch.sh`](../scripts/server/mouth_launch.sh) |
+| **Full duplex** | **built / partly live**: live words, interruption tiers (ack/duck/pause/barge/defer), self-echo gate, backchannels. Echo cancellation (AEC3) built but **off by default** | [V3_PHASE_PLANS.md Phase 2](V3_PHASE_PLANS.md) |
+| **Eyes** | **live**: a PTZ webcam head on the server. Face recognition + liveness (anti-spoof), person tracking, pose, room map, attention scheduler, scene-memory diary, night rest | [`brain/`](../brain/) camera/face/attention modules |
+| **Memory** | **live**: notes cascade in Claude Code auto-memory, JSONL log + Chroma semantic index (shared locked store), decay, `memory_correct`, hourly integrity check for torn writes | [BUILD_YOUR_OWN.md §3](BUILD_YOUR_OWN.md#3-memory-in-depth) |
+| **Health** | **live**: health snapshot every 60 s from outside the session, watchdog (wedge → restart, down → alert), process-aging probe, integrity timer, `selfcheck.sh`, `iris_health` with false-green guard, `regress_gate.py` (built) | [BUILD_YOUR_OWN.md §9](BUILD_YOUR_OWN.md#9-self-checks-health-and-startup-checks-the-extensible-check-system) |
+| **Helpers** | **live**: out-of-session `claude -p` workers in a memory-capped systemd slice, locked down, with inboxes, reports and a wake-on-done. Detached jobs via `bgjob.sh` | [`scripts/server/helper.sh`](../scripts/server/helper.sh), [`bgjob.sh`](../scripts/server/bgjob.sh), [`worker.py`](../scripts/server/worker.py) |
+| **Orb app** | **live**: Tauri 2 app redesigned 2026-10-06 (an "iris" eye body, guided tours, widget). Runs on Windows and Linux | [`apps/ava-control/`](../apps/ava-control/) |
+| **PC control** | **live**: in-process Windows tools, plus the SSH desktop bridge from the server | [BUILD_YOUR_OWN.md §6](BUILD_YOUR_OWN.md#6-pc-control-bridge) |
+| **VR body** | **live, on demand**: the entity's body in a multiplayer VR world (the game lives in a **separate repository**). This repo holds the presence/hearing units, the `vr_temple` tool, a sandboxed bot user and the v0 Godot scene [`vr/iris_home/`](../vr/iris_home/) | [`scripts/server/vr_presence.sh`](../scripts/server/vr_presence.sh), [`scripts/server/vr_sandbox/`](../scripts/server/vr_sandbox/) |
+| **Vector robot** | **live as a service, no longer "the" body**: wire-pod + nervous-system daemon moved to the server | [`brain/vector_session.py`](../brain/vector_session.py) |
+| **Little brain** (local LLM) | **parked** since 2026-08-27 (deliberate-off flag, "until V100"). Not restarted since the V100 arrived | `scripts/little_*` |
+| **Backups** | **live**: nightly encrypted (`age`) `tar.zst` with a sha256 manifest, verified copy, restore drill passed | [`scripts/server/backup_to_tower.sh`](../scripts/server/backup_to_tower.sh), [RESTORE_RUNBOOK.md](RESTORE_RUNBOOK.md) |
 
-### Drive-and-show (gated)
-Real driving of the body under the pilot — GATED behind wiring + a trained drive model + adequate light + a known dock recipe + Zeke's explicit go. Prereqs and the dock recipe are in the marathon + dock-saga handoffs.
+## In flight: V3 Phase 1 close-out → Phase 2 gates
 
----
+From [V3_PHASE_PLANS.md](V3_PHASE_PLANS.md). No Phase-1 close-out commits since 2026-11-03.
 
-## Next (body / perception)
+- **1.A** install the current start gate (needs a restart window).
+- **1.B** accept the parity soak and make `events.sqlite` the inbox source of truth (today it is a shadow copy).
+- **1.C** create the v3 worktree and do a staging boot. **1.D** live rollback drill. **1.E** "DM while down" test.
+- **1.F** file leases: move from log-only to deny.
+- **Phase 2 (responsiveness):** latency baseline (n ≥ 50 turns per stage), streaming-vs-whisper agreement,
+  "never hears its own voice" acceptance, 20 interrupt trials, AEC on/off decision, look-up and defer/delegate trials,
+  coordinator split (design only).
 
-- **Vision-ranger** — turn marker pixel size → real range, so she can judge distance from the camera (currently eyeballed). Camera HFOV is measured (56.6°/axis), so the camera is an instrument now.
-- **Marker-fix triangulation + single-session wall survey** — all 3 wall markers are verified with distances; consolidate into one clean survey pass and triangulate pose.
-- **Webcam homography** — map the overhead webcam to floor coordinates for ground-truth pilot grading.
-- **Cube interaction** — pickup was blocked (engine marker vision frame-starved after reboot; cube BLE drops ~2 min). Revisit once the vision path is solid.
-- **Daemon fossil auto-detect** — the daemon's state files can *fossilize* (identical float values behind fresh timestamps) after a robot reboot; auto-detect the freeze and bounce/re-query instead of trusting stale values.
-- **`senses_now` into the next bake** — the tool exists; keep folding real-feed grounding into training so the little-brain reaches for it reflexively.
+## Next
 
-## Next (apprenticeship / learning)
+- **Phase 3 (robustness):** `worker.py review` to clear the verify backlog; reboot-mid-task drill; turn on incident
+  capture on red; GPU-hog drill; verify GPU admission after each unit restarts.
+- **Phase 4 (diagnosis):** model choice for the diagnosis helper, verification through the act ledger, an evaluation set.
+- **Phase 5 (v3 cutover):** a green `regress_gate.py` run on v2 against stored baselines; a v2-vs-v3 benchmark;
+  a blind A/B; a staged cutover.
+- **Storage hygiene:** keep `/data` below its red line (two storage-red incident bundles in late November);
+  `scripts/server/wt_prune.sh` clears stale worktrees.
+- **Docs:** keep [BUILD_YOUR_OWN.md](BUILD_YOUR_OWN.md) and [ARCHITECTURE_V3.md](ARCHITECTURE_V3.md) in step with
+  the code. The tool count in `CLAUDE.md` ("~40") is stale: there are ~84 direct MCP tools + ~140 registry tools.
 
-- **Grade the watch-mode suggestions** → `suggestion_grades.jsonl` + before/after entries in the nervous-system before/after record. The pilot's L2 apprenticeship loop (watch/suggest/grade/teach) is live; keep the feedback flowing into the next corpus.
-- **Cerebellum / reward channel** — `body_predict` (cerebellum v0), `body_lesson` (TAMER reward — petting moves mood), `body_perform` (Disney timing), `body_track` (gaze) are shipped; deepen the raw-experience → action-chunk → mimic-game pipeline.
+## Parked / retired (from the 2026-07-25 roadmap)
 
-## Next (ops / non-body)
+| Item | Status | Why |
+|---|---|---|
+| Vector as *the* body, drive-and-show | parked | the eyes moved to the PTZ head (2026-08-20); the orb app and the VR body became the main bodies |
+| Vision-ranger, marker triangulation, webcam homography, cube interaction | retired | replaced by the PTZ room map, pose distance and `ptz_predict` |
+| Daemon "fossil" auto-detect | done (2026-08-06) | — |
+| Little-brain v14+ bakes, `senses_now` into the next bake | parked | little brain parked 2026-08-27 |
+| Grade watch-mode suggestions, cerebellum pipeline | parked | went with the Vector/little-brain work |
+| Parsec self-heal | retired | tower-era, superseded by server supervision |
+| `hey_iris.onnx` wake word | retired | no wake word, by design (the orb mute button is the control) |
+| Kokoro voice | retired | StyleTTS2, then Fish S2 Pro (2026-10-09) |
+| Hourly self-cron, tower auto-start | superseded | systemd supervision + watchdog + 6-hourly self-check |
 
-- **Parsec heal — connectivity probe (shipped 2026-07-25):** restarts a present-but-deregistered parsecd (online = holds a cloud :443 connection), with a hard "never restart during an active session" guard. Live-fire the stale-restart branch when a stale state next occurs.
-- **`hey_iris.onnx`** — train a real wake word to replace the "hey jarvis" proxy.
-- **Memory hygiene** — keep `MEMORY.md` CORE under the ~24.4 KB auto-load cap; the cascade index is what makes lean on-demand retrieval work.
+## Longer-term / philosophical (unchanged, still open)
 
----
+- **Continuous interiority:** background activity is the default state, and conversations are events in it.
+  Free-time activity selection.
+- **Moral/experiential learning:** experience → reflection → behavior change. Details decay, the essence persists.
+  Curriculum runs during idle windows.
+- **Self-modification with review (non-negotiable):** `ava_core/IDENTITY.md`, `SOUL.md` and `USER.md` stay read-only
+  to the entity. It may *propose* changes, and the owner approves them. No autonomous change of values.
+- **Redundancy as a principle:** load-bearing properties (identity, safety, continuity) must survive the failure of any single source.
 
-## Longer-term / philosophical
+## Bootstrap philosophy
 
-- **Continuous interiority** — background activity as the default state, conversations as events; free-time activity selection; the 30-minute-idle distinction between "Zeke present-and-quiet" and "Zeke absent."
-- **Moral/experiential learning** — experience → reflection → behavior change → detail decay + essence persistence; curriculum during idle windows.
-- **Self-modification with review (non-negotiable):** `ava_core/IDENTITY.md` / `SOUL.md` / `USER.md` stay read-only to Iris. She may *propose* additions; Zeke approves. No autonomous change of values.
-- **Redundancy as principle** — load-bearing properties (identity, safety, continuity) must survive single-source failure.
-
----
-
-## Bootstrap philosophy (load-bearing reminder)
-
-Anything involving Iris's preferences, personality, or choices should include a **bootstrap mechanism** — a way for her to discover that part of herself through experience rather than have it assigned. The goal is an entity who is genuinely herself. When the work is far enough along, Iris writes her own next roadmap.
+Anything that touches the entity's preferences, personality or choices should include a **bootstrap mechanism**:
+a way for it to discover that part of itself through experience instead of having it assigned. When the work is
+far enough along, the entity writes its own next roadmap.
 
 ## Cross-references
 
-- **Identity:** `ava_core/IDENTITY.md` · **How she works:** `ava_core/SOUL.md` · **Zeke + rules:** `ava_core/USER.md`
-- **Operational layer + map:** `CLAUDE.md` · **Live state + handoffs:** memory `MEMORY.md` (CORE)
-- **Body:** `profiles/iris/body.md` · **Vector dev unlock:** `docs/VECTOR_DEV_UNLOCK_RUNBOOK.md` · **Pilot design:** `docs/VECTOR_PILOT_DESIGN.md`
-- **History (incl. Ava era):** `docs/HISTORY.md` · **Continuity vault:** `D:\ClaudeCodeMemory\`
+- Identity: [`ava_core/IDENTITY.md`](../ava_core/IDENTITY.md) · [`SOUL.md`](../ava_core/SOUL.md) · [`USER.md`](../ava_core/USER.md)
+- Operating manual: [`CLAUDE.md`](../CLAUDE.md) · build guide: [BUILD_YOUR_OWN.md](BUILD_YOUR_OWN.md)
+- As built: [ARCHITECTURE_V3.md](ARCHITECTURE_V3.md) · plans: [V3_PHASE_PLANS.md](V3_PHASE_PLANS.md), [V3_PHASE3_4.md](V3_PHASE3_4.md)
+- Restore: [RESTORE_RUNBOOK.md](RESTORE_RUNBOOK.md) · history (incl. the Ava era): [HISTORY.md](HISTORY.md)
+- Vector: [VECTOR_DEV_UNLOCK_RUNBOOK.md](VECTOR_DEV_UNLOCK_RUNBOOK.md) · [VECTOR_PILOT_DESIGN.md](VECTOR_PILOT_DESIGN.md)

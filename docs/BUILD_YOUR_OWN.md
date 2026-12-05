@@ -31,21 +31,40 @@ supervision (systemd/tmux, or Windows watchdogs) sits around the outside.
 
 ### 1.1 🐧 Linux (current)
 
+```mermaid
+flowchart TD
+  SD["systemd --user<br/>iris-stack.service"] --> TM["tmux session 'iris'"]
+  TM --> SUP["scripts/server/iris_supervise.sh MODE<br/>restart loop · restart flag · 5/h cap"]
+  SUP -->|runs| GATE["~/iris_start.sh MODE<br/>one-instance gate"]
+  GATE -->|opus| V2["start_iris_v2.sh"]
+  GATE -->|fable| V2F["start_iris_v2_fable.sh"]
+  GATE -->|cli| CLI["start_iris.sh"]
+  V2 --> LNX["scripts/server/start_iris_linux.sh<br/>flock · IRIS_MODEL · free :5876"]
+  V2F --> LNX
+  CLI --> LNXC["scripts/server/start_iris_cli_linux.sh"]
+  LNX --> HOST["iris_body_host.py<br/>Agent SDK host"]
+  HOST -->|spawns| CC["claude CLI (stream-json)"]
+  LNXC -->|exec| CC2["claude CLI (interactive)"]
+  CC -->|MCP stdio, from .mcp.json| RT["iris_runtime.py<br/>tools + orb HTTP :5876"]
+  CC2 -->|MCP stdio| RT
+  WD["iris-watchdog.timer (60 s)<br/>scripts/server/iris_watchdog.py"] -. stale heartbeat .-> FLAG[".tmp/restart_cc.flag"]
+  RT -. restart_self tool .-> FLAG
+  FLAG -. polled every 2 s .-> SUP
+  subgraph own["separate units, own lifecycle (optional)"]
+    M["iris-mouth :8769"]
+    E["iris-ears :8770"]
+    T["integrity / backup / quiet-hours / aging timers"]
+  end
 ```
-systemd --user
-└─ iris-stack.service                  scripts/server/systemd/iris-stack.service
-   └─ tmux session "iris"              (so a human can attach and watch, see §5)
-      └─ scripts/server/iris_supervise.sh <opus|fable|cli>      restart loop
-         └─ ~/iris_start.sh <mode>     "one instance" gate (installed copy; repo copy: scripts/zorin_launcher/iris_start.sh)
-            ├─ opus  → start_iris_v2.sh       → scripts/server/start_iris_linux.sh opus
-            ├─ fable → start_iris_v2_fable.sh → scripts/server/start_iris_linux.sh fable
-            └─ cli   → start_iris.sh          → scripts/server/start_iris_cli_linux.sh
-                         └─ iris_body_host.py  (Agent SDK host, §2)  ── or ──  claude CLI directly (cli mode)
-                              └─ claude ── MCP stdio ── iris_runtime.py  (tools + orb HTTP :5876)
 
-separate units (own lifecycle):  iris-mouth (TTS :8769) · iris-ears (STT daemon :8770) · iris-watchdog.timer (60 s)
-                                 iris-integrity / iris-backup / iris-quiet-hours timers
-```
+Files in this diagram: [`iris-stack.service`](../scripts/server/systemd/iris-stack.service) ·
+[`iris_supervise.sh`](../scripts/server/iris_supervise.sh) · gate (repo copy)
+[`scripts/zorin_launcher/iris_start.sh`](../scripts/zorin_launcher/iris_start.sh) ·
+[`start_iris_v2.sh`](../start_iris_v2.sh) · [`start_iris_v2_fable.sh`](../start_iris_v2_fable.sh) ·
+[`start_iris.sh`](../start_iris.sh) · [`start_iris_linux.sh`](../scripts/server/start_iris_linux.sh) ·
+[`start_iris_cli_linux.sh`](../scripts/server/start_iris_cli_linux.sh) · [`iris_body_host.py`](../iris_body_host.py) ·
+[`iris_runtime.py`](../iris_runtime.py) · [`iris_watchdog.py`](../scripts/server/iris_watchdog.py) ·
+[systemd units](../scripts/server/systemd/)
 
 | Step | File | What it does | Change it for yours? |
 |---|---|---|---|
@@ -130,6 +149,30 @@ Claude Code CLI as a subprocess in stream-json mode).
   offered to the model at the next tool boundary (now / after / defer), so a DM isn't stuck behind a 10-minute job.
 - **Untrusted senders** are enqueued as `relay`, a talk-only turn, and a pre-tool hook fails closed for them.
 
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as User (orb / Discord / voice / tmux)
+  participant D as state/ request files
+  participant H as iris_body_host.py
+  participant C as claude (the model)
+  participant R as iris_runtime.py (MCP)
+  U->>D: orb chat → POST /api/v1/chat → state/iris_chat/{id}.json
+  U->>H: Discord poll · ears daemon · terminal "you>"
+  D->>H: orb_reader / llm_pending_poller pick it up
+  H->>H: priority queue (voice 1 … llm 6)
+  H->>C: client.query(prompt + source tag)
+  loop the turn
+    C->>R: tool calls (memory_search, time_check, web_fetch, …)
+    R-->>C: results
+    H-->>C: PostToolUse hook offers anything new that arrived (now/after/defer)
+  end
+  C->>R: chat_reply / llm_reply  (or Discord reply tool)
+  R->>D: mark answered + append state/transcript.jsonl
+  D-->>U: the HTTP long-poll returns · the orb shows it
+  C-->>H: streamed text → TTS mouth, sentence by sentence (voice turns)
+```
+
 **Pick B** when you need several input channels, priorities and streaming speech. **Pick A** for a
 terminal-first assistant.
 
@@ -152,7 +195,7 @@ Callers must treat the model as **optional**: `None` means "busy, fall back". Re
 
 ### 2.4 Orb chat
 
-`POST /api/v1/chat` (`brain/orb_http.py`) → `brain/iris_chat.submit()` → `state/iris_chat/<id>.json` → delivered
+`POST /api/v1/chat` (`brain/orb_http.py`) → `brain/iris_chat.submit()` → `state/iris_chat/{id}.json` → delivered
 by the Stop hook or the host's `orb_reader` → the model calls the `chat_reply` tool → the HTTP request (which
 long-polls up to 60 s) returns the reply. Both sides are appended to `state/transcript.jsonl`.
 
@@ -183,6 +226,39 @@ nothing has to be loaded all at once.
 | L8 | **Scene memory** (camera diary) | `state/scene_memory/keyframes.jsonl` + small JPEGs | `brain/scene_memory.py` (keyframe when the room changes, or hourly) | `memory_search` (captions are also pushed into L3 with category `scene`) | JSONL + JPEG |
 | L9 | **Temporal substrate** | `state/iris_time.json` | `brain/iris_time.py` 1 Hz heartbeat thread | MCP tools `time_check`, `time_awareness` | JSON |
 | L10 | **Profiles** | `profiles/` (git-ignored) | the model | the model on demand ("open the card first") | Markdown hub cards with `[[links]]` |
+
+```mermaid
+flowchart LR
+  subgraph session["Claude session (the model)"]
+    M["model"]
+  end
+  subgraph cc["Claude Code auto-memory (outside the repo)"]
+    CORE["MEMORY.md (CORE)<br/>auto-loaded"]
+    HO["handoff_*.md"]
+    HUB["hub_*.md"] --> NOTE["notes *.md"]
+  end
+  subgraph rt["iris_runtime.py + brain/*"]
+    MR["memory_remember"] --> IM["IrisMemory.add<br/>brain/iris_memory.py"]
+    MS["memory_search"] --> SEM["brain/iris_semantic_memory.py"]
+    TC["time_check / time_awareness"] --> TIME["brain/iris_time.py<br/>1 Hz heartbeat"]
+    SCN["brain/scene_memory.py"] -->|caption via LLM bridge| IM
+    TR["brain/iris_transcript.py"]
+  end
+  IM --> JL[("state/iris_memory.jsonl<br/>CANONICAL")]
+  IM -->|write-through upsert| CH[("memory/chroma<br/>semantic index")]
+  JL -. reconcile at boot .-> CH
+  SEM --> CH
+  TIME --> TJ[("state/iris_time.json")]
+  TR --> TX[("state/transcript.jsonl")]
+  DEC["scripts/memory_decay.py"] -->|archive stale| JL
+  M -->|Write/Edit| CORE
+  M -->|Write/Edit| HO
+  M -->|reads on demand| HUB
+  M -->|MCP| MR
+  M -->|MCP| MS
+  M -->|MCP| TC
+  CORE -->|session start| M
+```
 
 L3, L4, L6 and L9 are plain Python with no LLM in them. You can lift them as they are.
 
@@ -280,6 +356,27 @@ functions out of `iris_runtime.py`), and copy the cascade rules from `CLAUDE.md`
 ---
 
 ## 4. The orb app + orb HTTP (:5876)
+
+```mermaid
+flowchart LR
+  subgraph pc["Desktop PC"]
+    APP["apps/ava-control (Tauri 2)<br/>React tabs + three.js orb"]
+    SINK["scripts/audio_sink.py :8775<br/>(spawned by the app, optional)"]
+  end
+  subgraph srv["Runtime process: iris_runtime.py"]
+    OH["brain/orb_http.py<br/>FastAPI :5876"]
+    XR["brain/app_extra_routes.py<br/>jarvis + guide routes"]
+    ENG["brain/* engines<br/>mood · memory · camera · voice state"]
+  end
+  APP -->|"GET /api/v1/snapshot (poll)"| OH
+  APP -->|"POST /api/v1/chat (long-poll)"| OH
+  APP -->|"/api/v1/memory/mem0*"| OH
+  APP -->|WS /ws| OH
+  APP -->|"Tauri invoke: server_open, desk_*"| APP
+  OH --> ENG
+  OH --> XR
+  MOUTH["mouth :8769"] -->|audio stream| SINK
+```
 
 ### 4.1 Server side: `brain/orb_http.py`
 
@@ -420,6 +517,26 @@ Why they exist: a long job inside the live session (an in-session sub-agent, or 
 the host's turn open, so **every other input waits**. Long work therefore runs **outside** the session, and it
 reports back through the LLM bridge (§2.3).
 
+```mermaid
+sequenceDiagram
+  participant I as Main session (model)
+  participant HS as scripts/server/helper.sh
+  participant W as scripts/server/worker.py
+  participant U as systemd --user transient unit (iris-workers.slice)
+  participant HC as helper: claude -p
+  participant B as brain/iris_llm.py (state/iris_llm)
+  I->>HS: helper.sh NAME brief.md --mem 8G --timeout 2h
+  HS->>W: worker.py run --kind helper (admission: RAM, cap, slice headroom)
+  W->>U: systemd-run --user (MemoryMax, RuntimeMaxSec, lockdown)
+  U->>HC: claude -p with the brief, in its own worktree
+  I-->>I: turn ends, the main session stays responsive
+  I->>HC: helper.sh tell NAME "msg" (appends to state/helpers/NAME.inbox)
+  HC->>HC: work, commit, write state/helpers/NAME.report.md
+  HC->>B: on exit: submit(kind="helper_done")
+  B->>I: Stop hook / llm_pending_poller wakes the main session
+  I->>I: read the report, verify, reply llm_reply
+```
+
 | Script | What it runs | How you hear back |
 |---|---|---|
 | `scripts/server/helper.sh NAME PROMPT_FILE [--mem 8G] [--timeout 2h] [--trusted-ssh]` | a separate `claude -p` session, inside its own transient systemd unit (`scripts/server/worker.py` → `iris-workers.slice`: memory cap, runtime cap, admission check). Locked down by default: no sudo, secrets or ssh keys | report → `state/helpers/NAME.report.md`; on exit it calls `iris_llm.submit(kind="helper_done")`, which wakes the main session. `helper.sh tell NAME "msg"` → the helper's inbox file |
@@ -502,6 +619,33 @@ checks read the flag.
 | **Integrity / aging** 🐧 | hourly / every 30 min (timers) | `scripts/server/state_integrity.py`, `scripts/server/aging_probe.py` | torn writes and NUL bytes in state + memory files; RSS/thread/fd trend per long-lived process | `state/health/integrity.json`, `state/health/aging.json` |
 | **Self-check** | every 6 h (a recurring prompt) + by hand | the model runs `scripts/server/selfcheck.sh` and the MCP-side checks | `✓` / `⚠` lines + one `BASELINE` row | the model reads it and acts / reports |
 | **Regression gate** 🐧 | before a risky change lands | `scripts/server/regress_gate.py [--quick] [--json]` | PASS/FAIL per check vs `state/v3/baselines.json` | exit code + JSON |
+
+```mermaid
+flowchart TD
+  subgraph inproc["Inside the session"]
+    HK["Claude Code hooks<br/>Stop · PreToolUse Read/Edit · SDK hooks"]
+    IH["iris_health tool<br/>brain/iris_health_probes.py"]
+    SC["selfcheck.sh (run by the model every 6 h)"]
+  end
+  subgraph outside["Outside the model's process tree (systemd timers)"]
+    WDT["iris-watchdog.timer, 60 s"] --> WD["scripts/server/iris_watchdog.py"]
+    WD --> HSN["scripts/server/health_snapshot.py<br/>PROBES: ears, mouth, runtime, sdk_stream,<br/>memory_index, storage, backup, gpu, events, aging, llm_bridge…"]
+    HSN --> NOW[("state/health/now.json<br/>+ history.jsonl")]
+    WD -->|stale runtime heartbeat| FLAG[".tmp/restart_cc.flag"]
+    WD -->|down / recovered| ALERT["Discord DM (REST)"]
+    WD -.->|red, opt-in| INC["scripts/server/incident.py"]
+    INT["iris-integrity.timer"] --> SI["state_integrity.py"] --> IJ[("state/health/integrity.json")]
+    AGT["iris-aging-probe.timer"] --> AP["aging_probe.py"] --> AJ[("state/health/aging.json")]
+  end
+  subgraph start["At start"]
+    SUP["iris_supervise.sh"] --> G["gate: one instance / failover"] --> L["launcher: flock + IRIS_START_GATE"]
+  end
+  NOW --> SC
+  SI --> SC
+  NOW --> RG["regress_gate.py (before risky changes)"]
+  FLAG --> SUP
+  ADV["scripts/test_health_adversarial.py<br/>take a subsystem away → must go red"] -. guards .-> IH
+```
 
 ### 9.2 Claude Code hooks (in-session gates)
 

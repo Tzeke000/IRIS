@@ -16,35 +16,35 @@ companion, called **Iris** (she/her). The model is the mind; this repo is everyt
 
 ```mermaid
 flowchart LR
-  subgraph inputs[Inputs]
-    ORB[Orb app chat]
-    DIS[Discord DM]
-    MIC[Voice / ears :8770]
-    TERM[Terminal - tmux 'iris']
-    BG[Background code<br/>helpers, jobs, brain/*]
+  subgraph inputs["Inputs"]
+    ORB["Orb app chat"]
+    DIS["Discord DM"]
+    MIC["Voice: ears daemon :8770"]
+    TERM["Terminal: tmux session iris"]
+    BG["Background code: helpers, jobs, brain/*"]
   end
-  subgraph host[Cognition host]
-    H[iris_body_host.py<br/>priority queue + Agent SDK]
-    CC[claude CLI<br/>the model]
+  subgraph host["Cognition host"]
+    H["iris_body_host.py<br/>priority queue + Agent SDK"]
+    CC["claude CLI<br/>the model"]
   end
-  subgraph runtime[iris_runtime.py - MCP server, stdio]
-    T[~84 MCP tools<br/>+ ~140 hot-reload tools/]
-    OH[orb HTTP :5876<br/>brain/orb_http.py]
-    B[brain/* engines<br/>memory, time, mood, perception]
+  subgraph runtime["iris_runtime.py: MCP server over stdio"]
+    T["~84 MCP tools<br/>+ ~140 hot-reload tools/"]
+    OH["orb HTTP :5876<br/>brain/orb_http.py"]
+    B["brain/* engines<br/>memory, time, mood, perception"]
   end
-  ST[(state/ + memory/<br/>JSONL, Chroma, JSON)]
-  NOTES[(~/.claude/projects/&lt;repo&gt;/memory<br/>MEMORY.md + notes)]
+  ST[("state/ + memory/<br/>JSONL, Chroma, JSON")]
+  NOTES[("Claude Code auto-memory<br/>MEMORY.md + notes")]
 
   ORB -->|POST /api/v1/chat| OH --> ST
-  BG -->|state/iris_llm/*.json| ST
-  ST -->|pollers / Stop hook| H
+  BG -->|"state/iris_llm/*.json"| ST
+  ST -->|pollers or Stop hook| H
   DIS --> H
   MIC --> H
   TERM --> H
   H <--> CC
   CC <-->|MCP| T
   T --> B --> ST
-  CC -->|reads/writes| NOTES
+  CC -->|reads, writes| NOTES
   OH -->|snapshot, history, memory| ORB
 ```
 
@@ -76,11 +76,49 @@ In the simpler **CLI mode** a plain `claude` session is woken between turns by t
 | `apps/ava-control/` | **the orb app**: Tauri 2 + React + three.js desktop app (state, chat, memory, tools, …) |
 | `ava_core/` | identity: `IDENTITY.md`, `SOUL.md`, `USER.md` (private halves are git-ignored `*.local.md`) |
 | `CLAUDE.md` | the session's operating manual: where things are, the rules that gate output |
-| `docs/` | design docs. **Start with** `BUILD_YOUR_OWN.md`, `ARCHITECTURE_V3.md` (as-built process map), `JARVIS_TOOLS.md`, `WINDOWS_USE_INTEGRATION.md` |
+| `docs/` | design docs. **Start with** `BUILD_YOUR_OWN.md`, [`ROADMAP.md`](docs/ROADMAP.md) (what's live / next), `ARCHITECTURE_V3.md` (as-built process map), `JARVIS_TOOLS.md`, `WINDOWS_USE_INTEGRATION.md` |
 | `tests/` | pytest suites |
 | `vr/` | the VR world body (separate project) |
 | `state/`, `memory/`, `profiles/` | runtime data, Chroma store, people/things cards. **All git-ignored** |
 | `start_iris*.sh` / `start_iris*.bat` | entry launchers (Linux / Windows), see the guide §1 |
+
+### Directory tree (tracked files)
+
+```
+IRIS/
+├── iris_runtime.py            MCP server (FastMCP/stdio) + boots brain/* + orb HTTP :5876
+├── iris_body_host.py          Agent-SDK cognition host (queue, pollers, streaming)
+├── CLAUDE.md                  the session's operating manual (auto-loaded by Claude Code)
+├── .mcp.json                  registers the "iris" MCP server (Windows paths; Linux rewrites it)
+├── start_iris*.sh / *.bat     entry launchers (Linux / Windows)
+├── ava_core/                  IDENTITY.md · SOUL.md · USER.md · BOOTSTRAP.md
+├── brain/            (~316)   subsystems: memory, time, mood, LLM bridge, chat, perception, voice state,
+│   │                          orb HTTP, health probes, Vector driver, windows_use/ (PC control) …
+│   ├── iris_memory.py · iris_semantic_memory.py · _jsonl_store.py · iris_time.py · iris_transcript.py
+│   ├── iris_llm.py · iris_chat.py · iris_paths.py · iris_bootstrap.py · stdio_guard.py
+│   ├── orb_http.py · app_extra_routes.py · app_jarvis_routes.py · iris_health_probes.py
+│   └── windows_use/           pywinauto/uiautomation agent behind the cu_* tools
+├── tools/            (~122)   hot-reload registry: tool_registry.py + system/ web/ creative/ games/ dev/ ava_built/
+├── voice/            (~33)    ears daemon (:8770), streaming ASR, Fish/StyleTTS mouth servers (:8769), runbook
+├── scripts/          (~644)
+│   ├── voice_stop_hook.py     Claude Code Stop hook (rewake)
+│   ├── hooks/                 PreToolUse guards (read_image_guard, lease_guard)
+│   ├── desktop_bridge.py      SSH → Windows desktop bridge (scheduled task, no resident agent)
+│   ├── iris_cold_wake.py      Windows CLI launcher (pywinpty)
+│   ├── memory_decay.py · index_sweep.py
+│   ├── vector_* · little_* · lb_*   robot body + local small-model experiments (optional)
+│   ├── zorin_launcher/        desktop launchers + the gate + iris_console.sh (tmux attach)
+│   └── server/       (~129)   🐧 supervisor, launchers, systemd/ units, watchdog, health_snapshot,
+│                              selfcheck, helper.sh, bgjob.sh, worker.py, backups, gpu_admit …
+├── apps/ava-control/          the orb app: Tauri 2 (src-tauri/) + React/Vite (src/, src/components/)
+├── tests/            (~107)   pytest suites
+├── docs/             (~71)    design docs, BUILD_YOUR_OWN.md, ARCHITECTURE_V3.md, ROADMAP.md, research/
+├── config/                    non-secret config (settings.json, tours, tuning); secrets = *.local.* (ignored)
+├── setup/                     bootstrap.ps1 (Windows), server_*_bootstrap.sh (Linux)
+├── models/                    small model manifests (wake word, tracker); big weights are downloaded
+├── vr/iris_home/              early Godot/OpenXR presence scene (the full VR world lives in another repo)
+└── (git-ignored)  state/ · memory/ · profiles/ · scratch/ · logs/ · *.local.*
+```
 
 ## Modules: what to lift and how
 
@@ -136,6 +174,10 @@ They live in `CLAUDE.md`. These carry over to any companion:
 - **Lean memory load:** auto-load a small index, and pull everything else on demand.
 - **Private data never in tracked files:** this repo is public. Personal data goes in `*.local.*`, `config/private*`,
   `state/` or the memory folder, all of which are git-ignored.
+
+## Roadmap
+
+What is live, in flight, next, and parked: **[docs/ROADMAP.md](docs/ROADMAP.md)**.
 
 ## License
 
