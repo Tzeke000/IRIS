@@ -1207,77 +1207,109 @@ Linux-specific code in their core paths, so they are the part most likely to wor
 
 ---
 
-## 15. Blender tooling: making pictures and scenes
+## 13. Tools in depth: the catalogue and the top 30
 
-The companion builds 3D scenes, renders and short music videos with Blender. There are two ways in: **live**,
-through MCP servers that talk to a running Blender, and **headless**, as batch jobs on the server. A separate judge
-grades the pictures before a person sees them.
+**The full list** of every tool is generated, not hand-written: [`docs/TOOLS.md`](TOOLS.md), produced by
+[`scripts/gen_tool_catalog.py`](../scripts/gen_tool_catalog.py). It reads the source statically (nothing is imported): the `@mcp.tool()` functions in
+[`iris_runtime.py`](../iris_runtime.py) (83), every `register_tool(...)` call in the folders the hot-reload registry scans (287 declared; fewer
+load on any one machine, because some need Windows-only libraries), and the servers in the tracked [`.mcp.json`](../.mcp.json).
+Re-run it after adding a tool.
 
-```mermaid
-flowchart LR
-  M["the model"] -->|MCP tools| BM["blender-mcp<br/>(+ a second instance)"]
-  M -->|MCP tools| BA["blender-animation-mcp"]
-  BM -->|TCP localhost| AD1["add-on inside a running Blender<br/>'MCP for Blender'"]
-  BA -->|TCP localhost| AD2["add-on 'Animation MCP Bridge'"]
-  M -->|bash| F["fetch.py<br/>licence-gated asset download"]
-  F --> R["render.sh → blender -b --python scene.py<br/>(capped systemd unit)"]
-  R --> S["sheet.py<br/>contact sheet ≤ 900 px"]
-  S --> J["render_judge.sh<br/>fresh claude -p, Read only"]
-  J -->|score ≥ 8| H["a person looks"]
-  J -->|gaps| R
+### 13.1 How the top 30 were ranked
+
+[`scripts/tool_usage_counts.py`](../scripts/tool_usage_counts.py) counts `tool_use` blocks in the Claude Code session transcripts
+(`~/.claude/projects/<repo-path>/*.jsonl`) and prints **counts only**. Registry tools reached through `iris_tool_call` are
+counted under their own name. The window here is the 642 sessions from 2026-11-04 to 2026-12-05 (about 113,000
+tool calls), which covers the live session and the helpers started from the repo root. It was a month of
+building a VR game, so VR and helper tools rank high; a companion without that project would see a different
+order.
+
+Claude Code's built-in tools dominate the raw count (Bash ~84,800, Read ~3,100, Skill ~2,100, Write ~1,500, Monitor
+~700, WebSearch ~370, Edit ~220). Most real work goes through **repo scripts run from Bash**. The most-run ones in
+the same window: [`helper.sh`](../scripts/server/helper.sh) (~2,000), [`bgjob.sh`](../scripts/server/bgjob.sh) (~990), [`remote_ps.sh`](../scripts/server/remote_ps.sh) (~440), [`worker.py`](../scripts/server/worker.py),
+[`tower_job.sh`](../scripts/server/tower_job.sh), [`selfcheck.sh`](../scripts/server/selfcheck.sh) (~180), [`render.sh`](../scripts/server/render.sh), [`decision_catcher.py`](../scripts/server/decision_catcher.py) (pulls the user's answers out of the
+transcript into a decision log), [`list_ids.py`](../scripts/server/list_ids.py) (keeps the to-do list in step with commits),
+[`job_notify.sh`](../scripts/server/job_notify.sh), [`render_judge.sh`](../scripts/server/render_judge.sh), [`media_check.sh`](../scripts/server/media_check.sh) (checks audio/video plays before it is sent). Lesson: a
+companion that does real work needs a **toolbox of scripts** as much as MCP tools.
+
+The table below ranks the tools this repo provides or wires in (MCP, registry, plugins, external servers). Same-named
+MCP and registry tools are merged, and the browser and Blender servers are grouped.
+
+### 13.2 Five patterns cover almost every tool
+
+| Pattern | Shape | Build your own |
+|---|---|---|
+| **P1 reply-to-file** | the model answers a request that some other process left on disk; the tool writes the answer and flips a status, the waiting caller unblocks | a JSON file per request with `status: pending → answered`, written atomically (temp file + rename) under a lock; the tool validates the id and refuses a second answer |
+| **P2 socket client** | the tool is a thin client for a long-running local service that owns hardware or a game (camera head, VR body, browser) | the service keeps the state and the device; the tool sends one JSON command over localhost and returns the reply. The tool never holds the device itself |
+| **P3 ledger** | an append-only JSONL store with a lifecycle (open → close with evidence, hold → challenge → revise) | one module owns the file and the rules; the tool is a thin `action=` dispatcher over it (§7.2 shows the registry form) |
+| **P4 check / audit** | answers "is X really working?" by measuring, not by trusting a status field | compare what was meant with what happened (e.g. text sent vs audio played), report ✓/⚠ with numbers, never "ok" from a cached flag |
+| **P5 off-the-shelf** | a plugin or MCP server someone else maintains | configure it per machine; keep its secrets in git-ignored config |
+
+### 13.3 The top 30
+
+| # | Tool | Calls | What it does, and why it matters | How it is built | Pattern |
+|---|---|---|---|---|---|
+| 1 | `vr_temple` | 6,571 | the companion's body in a multiplayer VR world: join, see (players/props), feel (touches), move, look, speak, build | [`tools/system/vr_temple_tool.py`](../tools/system/vr_temple_tool.py) → a headless game client (its own systemd unit) that listens on a localhost control socket | P2 |
+| 2 | Discord `reply` | 4,503 | the out-of-the-room channel: answers DMs | official Claude Code Discord plugin (§2.5) | P5 |
+| 3 | `llm_reply` | 4,373 | answers background code that called `ask_iris()` (helpers' "done" notices, reflections, classifiers) | [`iris_runtime.py`](../iris_runtime.py) `llm_reply` → [`brain/iris_llm.py`](../brain/iris_llm.py) `get()` + `mark_answered()` on `state/iris_llm/<id>.json` (§2.3) | P1 |
+| 4 | `act` | 1,692 | verification-first action ledger: open an action with the result you *expect to see*; it closes only with evidence, and failures leave a lesson that is shown next time | [`tools/system/act_tool.py`](../tools/system/act_tool.py) over [`brain/action_ledger.py`](../brain/action_ledger.py) | P3 |
+| 5 | `wake_verdict` | 277 | after a camera event woke the model, record "acted" or "nothing" so the wake gate learns what is worth waking for | [`wake_verdict_tool.py`](../tools/system/wake_verdict_tool.py) → [`brain/wake_salience.py`](../brain/wake_salience.py) | P3 |
+| 6 | `attention_smooth` | 262 | smooth camera-head pursuit of a person or object | [`attention_smooth_tool.py`](../tools/system/attention_smooth_tool.py): a ~12 Hz visual servo loop that sends the camera's own jog commands | P2 |
+| 7 | `time_check` | 233 | the only trusted clock: tick count, uptime, quiet time since the user last spoke | `time_check` in [`iris_runtime.py`](../iris_runtime.py) → `brain.iris_time.get_state()`; the 1 Hz heartbeat writes `state/iris_time.json` (§3.4) | P4 |
+| 8 | `chat_reply` | 221 | answers the orb app's chat box | `chat_reply` → `brain/iris_chat` marks `state/iris_chat/<id>.json` answered; the app's long-poll returns (§2.4) | P1 |
+| 9 | `voice_delivery_check` | 110 | did the spoken line actually play on the speakers? (a stuck mute once ate 14 minutes of speech while `voice_speak` said ok) | [`voice_delivery_check_tool.py`](../tools/system/voice_delivery_check_tool.py): transcript vs mouth journal vs the speaker sink's log | P4 |
+| 10 | `identity_stability` | 92 | daily drift audit: compares recent journal/monologue/replies with the identity files, flags only | [`identity_stability_tool.py`](../tools/system/identity_stability_tool.py) → [`brain/identity_stability.py`](../brain/identity_stability.py) | P4 |
+| 11 | `malloc_trim` | 76 | hands freed native heap back to the OS and reports memory before/after | [`malloc_trim_tool.py`](../tools/system/malloc_trim_tool.py): `ctypes` call to glibc `malloc_trim(0)` + RSS from `/proc` | P4 |
+| 12 | `friend_request` | 60 | a guest's request for real action is stored as an untrusted note for the owner, never executed | [`friend_request_tool.py`](../tools/system/friend_request_tool.py) → [`brain/friend_requests.py`](../brain/friend_requests.py); the only extra thing the guest gate allows | P3 |
+| 13 | `adaptive_learning` | 51 | turns evidence (wake verdicts, barge-ins, memory use) into bounded weights that tune pacing and recall | [`adaptive_learning_tool.py`](../tools/system/adaptive_learning_tool.py): EWMA-bounded weights in a state file | P3 |
+| 14 | Discord `react` | 43 | a quick acknowledgement (👀) without a full reply | Discord plugin | P5 |
+| 15 | Discord `fetch_messages` | 42 | reads recent channel history after a restart | Discord plugin | P5 |
+| 16 | `voice_speak` | 41 | speaks out loud (only when the user is in the room) | `voice_speak` → POST to the voice daemon, which drives the TTS mouth (§10.3) | P2 |
+| 17 | `iris_tool_reload` | 36 | re-scans `tools/` so a tool written this minute can be called this minute | [`tools/tool_registry.py`](../tools/tool_registry.py) mtime rescan (§7.2) | — |
+| 18 | `attention_follow` | 36 | keep facing a person as they move (slower, deadband pursuit) | [`attention_follow_tool.py`](../tools/system/attention_follow_tool.py) over [`brain/visual_attention.py`](../brain/visual_attention.py) | P2 |
+| 19 | `study_face` | 35 | an unknown face while the owner is away: point the head, capture a burst + sheet, DM the owner, never speak | [`study_face_tool.py`](../tools/system/study_face_tool.py) (§14.5) | P2 |
+| 20 | cloak-browser (`navigate`, `read_page`, `launch`, `close`, …) | 72 | a real browser for pages that need JavaScript or a login | external MCP server, configured per machine (§7.3) | P5 |
+| 21 | `restart_self` | 26 | restart the session (after saving a handoff note) | writes `.tmp/restart_cc.flag`; the supervisor polls it (§1.1) | — |
+| 22 | `episode_record` | 22 | records an autobiographical episode (what happened, who, how it felt) | `episode_record` in [`iris_runtime.py`](../iris_runtime.py) → the episodic store | P3 |
+| 23 | Blender `search_sketchfab_models` / status | 21 | find licensable 3D models from inside Blender | `blender-mcp` (§15.1) | P5 |
+| 24 | `iris_health` | 17 | ready/missing for every subsystem, with reasons | `iris_health` → the in-process verdict (§9.5) | P4 |
+| 25 | `attention_gesture` | 7 | nod / shake / glide with the camera head | [`attention_follow_tool.py`](../tools/system/attention_follow_tool.py) | P2 |
+| 26 | `goal` | 7 | the companion's own long-horizon goals; "next" = what to work on in free time | [`goal_tool.py`](../tools/system/goal_tool.py) | P3 |
+| 27 | `memory_correct` | 5 | fixes a wrong memory in place in both the JSONL log and the vector store, keeping an audit trail | [`memory_correct_tool.py`](../tools/system/memory_correct_tool.py) → [`brain/memory_correct.py`](../brain/memory_correct.py) | P3 |
+| 28 | `gpu_park` | 4 | park/un-park the GPU body (camera, servo, models) in one verified step | [`gpu_park_tool.py`](../tools/system/gpu_park_tool.py): runs each step, then checks threads and engine state live | P4 |
+| 29 | `eyes_reload` | 4 | reload the camera pipeline without a stack restart, then verify fresh frames | [`eyes_reload_tool.py`](../tools/system/eyes_reload_tool.py) | P4 |
+| 30 | `belief` | 4 | beliefs with provenance and confidence: hold, challenge, revise, retire | [`belief_tool.py`](../tools/system/belief_tool.py) | P3 |
+
+Two notable gaps: `memory_search` and `memory_remember` were called only a handful of times directly in this window,
+because recall mostly happens by reading the notes cascade (§3.2) and through the host's own prompts. Counting
+doesn't show what is *loaded*, only what is *called*.
+
+### 13.4 Walk-through: a P1 tool end to end (`llm_reply`)
+
+```python
+@mcp.tool()
+def llm_reply(request_id: str, text: str) -> dict:
+    req = iris_llm.get(request_id)                  # read state/iris_llm/<id>.json
+    if req is None:                return {"ok": False, "error": "request not found"}
+    if req["status"] == "answered": return {"ok": False, "error": "request already answered"}
+    iris_llm.mark_answered(request_id, text)        # atomic rewrite: status=answered, reply=text
+    return {"ok": True, "request_id": request_id, "kind": req.get("kind")}
 ```
 
-### 15.1 Live Blender over MCP
+(Simplified from [`iris_runtime.py`](../iris_runtime.py); the real one also marks the session active.) The other half is
+`ask_iris()` in [`brain/iris_llm.py`](../brain/iris_llm.py), which wrote the file and is polling it. The model learns the `request_id` from the
+wake text the Stop hook or the host built. To build your own: one module that owns the request files (submit, get,
+mark_answered, expire), one reply tool, and one deliverer that shows pending requests to the model. Copy
+`chat_reply` the same way for any other inbox.
 
-| Server | Package | Talks to | Tool families |
-|---|---|---|---|
-| `blender` (and `blender-kleer`, the same package pointed at a second Blender on another port) | the open-source `blender-mcp` (FastMCP) | the "MCP for Blender" add-on, a socket server inside the Blender GUI (default `localhost:9876`) | scene/object info, viewport screenshot, `execute_blender_code`; asset search/download from Poly Haven, Sketchfab and Poly Pizza; optional AI model generators that need their own paid keys |
-| `blender-anim` | `blender-animation-mcp` | its own "Animation MCP Bridge" add-on (also a localhost socket, 120 s timeout) | rig inspection (bones, limb chains, deformation probes), IK set-up, keyframes and timeline, walk-cycle validation, frame/video renders and visual review |
+### 13.5 Walk-through: a P3 tool (`act`)
 
-These servers are **not** in the tracked [`.mcp.json`](../.mcp.json): they are added per machine with
-`claude mcp add` (local scope, stored in the user's Claude config) because their install paths and ports differ per
-PC. The Sketchfab key lives in a git-ignored env file (`SKETCHFAB_TOKEN` / `BLENDERMCP_SKETCHFAB_API_KEY`) and is
-never printed.
-
-Use live MCP for **looking and small edits** (inspect a rig, place one object, grab a viewport shot). Anything
-big goes headless.
-
-### 15.2 Headless batch rendering: [`scripts/server/render.sh`](../scripts/server/render.sh)
-
-`render.sh <unit-name> <command…>` is the only way a render starts on the server. It wraps the command in
-`systemd-run --user --slice=iris-workers-render.slice -p MemoryMax=${MEM:-20G} -p MemorySwapMax=${SWAP:-2G}
--p OOMScoreAdjust=500 -p Nice=10`, under the shared worker slice (one memory cap for all workers together). A
-runaway render is killed alone instead of taking the companion down with it; that exact crash is why the script
-exists. Inside a locked-down helper (no user bus) it renders in place, inside the helper's own capped unit.
-
-The command itself is always headless Blender:
-`blender -b --factory-startup --python-exit-code 1 --python scene.py -- <args>` (`--python-exit-code` makes a Python
-traceback fail the job instead of exiting 0). Scene scripts live in [`scripts/lyric_scenes/`](../scripts/lyric_scenes/) ([README](../scripts/lyric_scenes/README.md)).
-
-### 15.3 Assets with licences: [`scripts/lyric_scenes/lib/assets/fetch.py`](../scripts/lyric_scenes/lib/assets/fetch.py)
-
-- `fetch.py sketchfab SLUG UID`, `fetch.py polyhaven model|hdri|tex ID RES`, `fetch.py ambientcg ID RES`.
-- **Licence gate first:** only CC0 and CC-BY ([`licence.py`](../scripts/lyric_scenes/lib/assets/licence.py)), checked from the site's metadata *before* downloading;
-  anything else exits 3.
-- **Downloaded files are untrusted:** each asset gets its own new folder, files land as `*.partial` then rename,
-  zip members are checked (no absolute paths, no `..`, only allowed extensions), Poly Haven md5s are verified, and
-  HTTP 429 backs off. Run it with `python3 -I`.
-- **Credits:** each asset gets a `SOURCE.json`; [`credits.py`](../scripts/lyric_scenes/lib/assets/credits.py) builds `ASSETS.md` and the video-description credits, and
-  fails if a CC-BY asset is missing its author or link.
-
-### 15.4 Seeing the result without trusting yourself
-
-- [`lib/qa/sheet.py`](../scripts/lyric_scenes/lib/qa/sheet.py) makes labelled contact sheets from files, folders or video timestamps, always ≤ 900 px and
-  < 150 KB, so a picture can be read by the model without breaking the session (§11, trap 2).
-- [`scripts/server/render_judge.sh`](../scripts/server/render_judge.sh) `BRIEF.md IMG… [--target REF] [--prev VERDICT.json]` runs a **fresh** `claude -p` with
-  only the `Read` tool, no MCP servers and no hooks. It sees the brief and the images, never the code. It returns
-  JSON: composition 0–3, lighting 0–3, materials 0–3, details 0–1, a total, and a list of fixable gaps. Exit 0 =
-  ship (total ≥ 8), 1 = iterate, 2 = error. The builder never grades its own picture.
-- [`scripts/server/vfx_judge.sh`](../scripts/server/vfx_judge.sh) does the same for particle effects through the effect tool's own review CLI.
-
-**To build your own:** a socket add-on + MCP server pair for live work (or just install `blender-mcp`), one
-wrapper that caps memory for headless renders, a licence-checking fetcher, and a separate judge process with no
-access to the code.
+The ledger idea is the most reusable thing on this list. The model opens an action with the **observable result
+it expects** ("the orb shows the new tab"), does the work, and can only close it as `success` by citing evidence
+(a test output, a screenshot path). Otherwise it closes as `failure`, `uncertain` or `abandoned`, and a failure
+must carry a short lesson. The next time an action of the same kind is opened, the old lessons come back in the
+reply. [`brain/action_ledger.py`](../brain/action_ledger.py) holds the JSONL store and the rules; [`tools/system/act_tool.py`](../tools/system/act_tool.py) is ~100 lines of
+`action=` dispatch. It exists because the failure it guards against is real: recording *intent* as *completion*.
 
 ---
 
@@ -1389,3 +1421,77 @@ stays untrusted.
 - InsightFace's gender/age outputs are not loaded by default and are never treated as facts.
 - A dead watcher can leave a stale "present"; hence the stale-means-unknown rule and the age check in the
   self-check (§9.6).
+
+---
+
+## 15. Blender tooling: making pictures and scenes
+
+The companion builds 3D scenes, renders and short music videos with Blender. There are two ways in: **live**,
+through MCP servers that talk to a running Blender, and **headless**, as batch jobs on the server. A separate judge
+grades the pictures before a person sees them.
+
+```mermaid
+flowchart LR
+  M["the model"] -->|MCP tools| BM["blender-mcp<br/>(+ a second instance)"]
+  M -->|MCP tools| BA["blender-animation-mcp"]
+  BM -->|TCP localhost| AD1["add-on inside a running Blender<br/>'MCP for Blender'"]
+  BA -->|TCP localhost| AD2["add-on 'Animation MCP Bridge'"]
+  M -->|bash| F["fetch.py<br/>licence-gated asset download"]
+  F --> R["render.sh → blender -b --python scene.py<br/>(capped systemd unit)"]
+  R --> S["sheet.py<br/>contact sheet ≤ 900 px"]
+  S --> J["render_judge.sh<br/>fresh claude -p, Read only"]
+  J -->|score ≥ 8| H["a person looks"]
+  J -->|gaps| R
+```
+
+### 15.1 Live Blender over MCP
+
+| Server | Package | Talks to | Tool families |
+|---|---|---|---|
+| `blender` (and `blender-kleer`, the same package pointed at a second Blender on another port) | the open-source `blender-mcp` (FastMCP) | the "MCP for Blender" add-on, a socket server inside the Blender GUI (default `localhost:9876`) | scene/object info, viewport screenshot, `execute_blender_code`; asset search/download from Poly Haven, Sketchfab and Poly Pizza; optional AI model generators that need their own paid keys |
+| `blender-anim` | `blender-animation-mcp` | its own "Animation MCP Bridge" add-on (also a localhost socket, 120 s timeout) | rig inspection (bones, limb chains, deformation probes), IK set-up, keyframes and timeline, walk-cycle validation, frame/video renders and visual review |
+
+These servers are **not** in the tracked [`.mcp.json`](../.mcp.json): they are added per machine with
+`claude mcp add` (local scope, stored in the user's Claude config) because their install paths and ports differ per
+PC. The Sketchfab key lives in a git-ignored env file (`SKETCHFAB_TOKEN` / `BLENDERMCP_SKETCHFAB_API_KEY`) and is
+never printed.
+
+Use live MCP for **looking and small edits** (inspect a rig, place one object, grab a viewport shot). Anything
+big goes headless.
+
+### 15.2 Headless batch rendering: [`scripts/server/render.sh`](../scripts/server/render.sh)
+
+`render.sh <unit-name> <command…>` is the only way a render starts on the server. It wraps the command in
+`systemd-run --user --slice=iris-workers-render.slice -p MemoryMax=${MEM:-20G} -p MemorySwapMax=${SWAP:-2G}
+-p OOMScoreAdjust=500 -p Nice=10`, under the shared worker slice (one memory cap for all workers together). A
+runaway render is killed alone instead of taking the companion down with it; that exact crash is why the script
+exists. Inside a locked-down helper (no user bus) it renders in place, inside the helper's own capped unit.
+
+The command itself is always headless Blender:
+`blender -b --factory-startup --python-exit-code 1 --python scene.py -- <args>` (`--python-exit-code` makes a Python
+traceback fail the job instead of exiting 0). Scene scripts live in [`scripts/lyric_scenes/`](../scripts/lyric_scenes/) ([README](../scripts/lyric_scenes/README.md)).
+
+### 15.3 Assets with licences: [`scripts/lyric_scenes/lib/assets/fetch.py`](../scripts/lyric_scenes/lib/assets/fetch.py)
+
+- `fetch.py sketchfab SLUG UID`, `fetch.py polyhaven model|hdri|tex ID RES`, `fetch.py ambientcg ID RES`.
+- **Licence gate first:** only CC0 and CC-BY ([`licence.py`](../scripts/lyric_scenes/lib/assets/licence.py)), checked from the site's metadata *before* downloading;
+  anything else exits 3.
+- **Downloaded files are untrusted:** each asset gets its own new folder, files land as `*.partial` then rename,
+  zip members are checked (no absolute paths, no `..`, only allowed extensions), Poly Haven md5s are verified, and
+  HTTP 429 backs off. Run it with `python3 -I`.
+- **Credits:** each asset gets a `SOURCE.json`; [`credits.py`](../scripts/lyric_scenes/lib/assets/credits.py) builds `ASSETS.md` and the video-description credits, and
+  fails if a CC-BY asset is missing its author or link.
+
+### 15.4 Seeing the result without trusting yourself
+
+- [`lib/qa/sheet.py`](../scripts/lyric_scenes/lib/qa/sheet.py) makes labelled contact sheets from files, folders or video timestamps, always ≤ 900 px and
+  < 150 KB, so a picture can be read by the model without breaking the session (§11, trap 2).
+- [`scripts/server/render_judge.sh`](../scripts/server/render_judge.sh) `BRIEF.md IMG… [--target REF] [--prev VERDICT.json]` runs a **fresh** `claude -p` with
+  only the `Read` tool, no MCP servers and no hooks. It sees the brief and the images, never the code. It returns
+  JSON: composition 0–3, lighting 0–3, materials 0–3, details 0–1, a total, and a list of fixable gaps. Exit 0 =
+  ship (total ≥ 8), 1 = iterate, 2 = error. The builder never grades its own picture.
+- [`scripts/server/vfx_judge.sh`](../scripts/server/vfx_judge.sh) does the same for particle effects through the effect tool's own review CLI.
+
+**To build your own:** a socket add-on + MCP server pair for live work (or just install `blender-mcp`), one
+wrapper that caps memory for headless renders, a licence-checking fetcher, and a separate judge process with no
+access to the code.
