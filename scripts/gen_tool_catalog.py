@@ -15,7 +15,7 @@ CATEGORIES = ("system", "web", "creative", "games", "ava_built", "dev")  # = too
 
 def one_line(text: str) -> str:
     line = (text or "").strip().split("\n")[0].strip()
-    line = re.sub(r"\bZeke'?s?\b", "the user", line).replace("|", "\\|")  # the docs carry no personal names
+    line = re.sub(r"\bzeke'?s?\b", "the user", line, flags=re.I).replace("|", "\\|")  # the docs carry no personal names
     return line[:140] + ("…" if len(line) > 140 else "")
 
 
