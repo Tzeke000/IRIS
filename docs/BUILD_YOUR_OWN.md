@@ -291,6 +291,61 @@ long-polls up to 60 s) returns the reply. Both sides are appended to `state/tran
 - Mode B: `discord_poller` reads the DM channel over REST, because SDK sessions don't get channel notifications.
   The bot token and owner ids live in git-ignored config. Never in tracked files.
 
+### 2.6 SDK host vs plain CLI: startup, message paths, pros and cons
+
+Both modes run the same `claude` binary with the same [`CLAUDE.md`](../CLAUDE.md), [`.mcp.json`](../.mcp.json) and user settings. The difference
+is **who drives it**: in mode A a human-style interactive session is woken by a hook, and in mode B a Python
+program owns the session and feeds it a queue. On the Linux server mode B (`opus`) is what runs today. Mode A
+(`cli`) is the fallback, one word away in the same supervisor.
+
+**Startup, step by step (Linux).** Steps 1–3 are shared (§1.1).
+
+| # | Mode A: CLI (`iris_supervise.sh cli`) | Mode B: SDK host (`iris_supervise.sh opus`) |
+|---|---|---|
+| 1 | `iris-stack.service` → tmux `iris` → [`iris_supervise.sh`](../scripts/server/iris_supervise.sh) | same |
+| 2 | gate `~/iris_start.sh` sets `IRIS_START_GATE`, then [`stack_launch.sh`](../scripts/server/stack_launch.sh) picks the launcher | same |
+| 3 | [`start_iris.sh`](../start_iris.sh) → [`start_iris_cli_linux.sh`](../scripts/server/start_iris_cli_linux.sh) | [`start_iris_v2.sh`](../start_iris_v2.sh) → [`start_iris_linux.sh`](../scripts/server/start_iris_linux.sh) `opus` |
+| 4 | refuses without the gate var, `flock .tmp/launcher.lock`, kills a stale `iris_runtime.py`, frees :5876 | same lock and clean-up, plus stale host / orphaned SDK `claude` processes; sets `IRIS_MODEL`, sources `~/.config/iris/stack.env`, sets `IRIS_CLI_PATH` |
+| 5 | reads the first message from the git-ignored `scripts/iris_cold_wake_msg.local.txt` (or a default) | runs [`iris_body_host.py`](../iris_body_host.py) as a waited child, with a trap that kills the whole tree on exit |
+| 6 | `exec claude --model … --dangerously-skip-permissions --dangerously-load-development-channels server:iris --channels plugin:discord@claude-plugins-official server:iris -- "$MSG"`; a background `tmux send-keys Enter` ×2 accepts the two dev-channel prompts | `ClaudeSDKClient(ClaudeAgentOptions(permission_mode="bypassPermissions", cwd=repo, setting_sources=["user","project","local"], system_prompt=…, model=$IRIS_MODEL, cli_path=$IRIS_CLI_PATH, include_partial_messages=True, hooks=…))` (`main()`); the SDK spawns `claude` in stream-json mode |
+| 7 | `claude` starts `iris_runtime.py` from `.mcp.json` (stdio) | same; the host raises `MCP_TIMEOUT` to 120 s and keeps calling `reconnect_mcp_server("iris")` until the server is attached |
+| 8 | the session sits at its TUI prompt; the Stop hook wakes it | the host starts its producers and consumer (§2.2) and waits for the mouth |
+
+Neither mode resumes the previous conversation (`--continue`/`--resume` are not used). Continuity comes from the
+memory notes (§3.2), so every restart is a cold read of CORE + the handoff note.
+
+**Windows** (§1.2): mode A is [`start_iris.bat`](../start_iris.bat) → [`scripts/iris_cold_wake.py`](../scripts/iris_cold_wake.py), which runs
+`claude` inside a pseudo-terminal (pywinpty) and answers the same prompts. Note that it passes **no `--model`**, so it
+uses whatever `/model` last saved. Mode B is [`start_iris_v2.bat`](../start_iris_v2.bat): UAC self-elevation, model pin, ownership mutex,
+then `iris_body_host.py` in the foreground.
+
+**How things reach the model**
+
+| | Mode A: CLI | Mode B: SDK host |
+|---|---|---|
+| A new message | Stop hook ([`voice_stop_hook.py`](../scripts/voice_stop_hook.py), `asyncRewake`) prints the batched wake text and exits 2 when a turn ends | producer → `asyncio.PriorityQueue` → `await client.query(prompt)` |
+| Background code (`ask_iris`) | only when a turn **ends**; an idle session never sees it | `llm_pending_poller` nudges an idle session every 10 s |
+| Something new arrives mid-turn | waits until the turn ends | PostToolUse hook offers it at the next tool boundary (now / after / defer) |
+| Discord | plugin channel tags, live in the session | REST poller (the SDK host does not receive channel notifications); unacknowledged DMs are re-queued after a restart |
+| Hooks | JSON in `~/.claude/settings.json` (written by [`install_claude_config.py`](../scripts/server/install_claude_config.py)) | the same settings hooks **plus** Python `HookMatcher` hooks in code (mid-turn inbox, talk-only gate for guests) |
+| Speech out | the hook POSTs the **finished** reply to TTS when a voice session is on, or the model calls `voice_speak` | partial text is streamed, cut into sentences and spoken while the model is still writing; only voice-sourced turns auto-speak |
+| A human at the keyboard | the full Claude Code TUI in tmux | a `you>` line reader (only when the host has a terminal) |
+
+The Stop hook still fires in mode B (user settings are loaded), so the host claims orb chats to stop the two
+paths delivering the same message twice.
+
+**Pros and cons**
+
+| | Mode A: CLI + Stop hook | Mode B: Agent SDK host |
+|---|---|---|
+| **Pros** | smallest moving part: one hook script; the interactive TUI (slash commands, `/model`, approvals if you want them); Discord works through the official plugin unchanged; fewer things to break | one queue with priorities for every input; streamed speech (the first sentence plays while the rest is written); mid-turn inbox; idle sessions still answer background code; per-turn trust gates in code; model and CLI path pinned by env |
+| **Cons** | idle = deaf to `ask_iris` callers until a turn ends; no priorities (a voice line waits behind a long job); speech only after the whole reply; the dev-channel prompts need scripted Enter presses; on Windows no model pin | ~4,500 lines of host to own; you re-implement channels the CLI gives for free (Discord REST polling); stream-consumer and turn-wedge watchdogs needed (the host exits so the supervisor restarts it); needs a CLI version the SDK can drive (`IRIS_CLI_PATH` when the bundled one is too old for the model) |
+| **Pick it when** | a terminal-first or chat-only companion, or while you are still building | voice in and out, several channels, and background code that must reach the model at any time |
+
+Sources: the design note [`docs/IRIS_AGENT_SDK_MIGRATION_DESIGN.md`](IRIS_AGENT_SDK_MIGRATION_DESIGN.md) ("the CLI won't expose its token stream"), the host's
+`llm_pending_poller` and `_inbox_post_tool_hook`, and `git log -- iris_body_host.py` (mid-turn inbox, guest gate,
+stream-consumer exit).
+
 ## 3. Memory, in depth
 
 Memory is the part most worth copying. It is several layers. Each one has one job, and they are wired so that
