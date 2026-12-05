@@ -1278,3 +1278,114 @@ traceback fail the job instead of exiting 0). Scene scripts live in [`scripts/ly
 **To build your own:** a socket add-on + MCP server pair for live work (or just install `blender-mcp`), one
 wrapper that caps memory for headless renders, a licence-checking fetcher, and a separate judge process with no
 access to the code.
+
+---
+
+## 14. Who is here: presence, profiles and identity fusion
+
+This section describes **mechanisms only**. The data these systems hold (person cards, face photos, voiceprints,
+device addresses) is private and lives in git-ignored folders; none of it is in the repo.
+
+There is **no single "who is here" score**. Each sensor gives its own verdict, and per-situation rules decide how
+much each one counts. That keeps each signal easy to check on its own, and it means a stale or wrong sensor can
+only spoil the decisions that use it.
+
+```mermaid
+flowchart LR
+  subgraph net["Network (slow, coarse)"]
+    ARP["presence watcher<br/>ARP table + ping sweep, 60 s"] --> DEV{"tracked device<br/>on the LAN?"}
+  end
+  subgraph cam["Camera (fast, needs a face)"]
+    DET["RetinaFace detect"] --> EMB["ArcFace embedding"] --> FM{"max cosine vs<br/>faces/&lt;person&gt;/ ≥ 0.45"}
+    FM -->|no, frontal, sharp, &lt; 0.30, 5× over 2 s| STR["stranger gate"]
+  end
+  subgraph mic["Voice (per utterance)"]
+    VE["speaker embedding<br/>(WeSpeaker ONNX)"] --> VM{"max cosine vs<br/>enrolled voiceprints ≥ threshold"}
+  end
+  DEV -->|present / away / unknown if stale| RULES
+  FM -->|current_person + confidence<br/>(sticky 8 s)| RULES
+  STR --> RULES
+  VM -->|matched / unknown / skipped| RULES
+  RULES["per-situation rules"] --> T["tool trust for a voice turn"]
+  RULES --> G["greet once on arrival (camera first, wifi as fallback)"]
+  RULES --> S["unknown face + owner away ⇒ study silently + DM the owner"]
+  RULES --> W["wake / don't wake the model"]
+  CARDS["profiles/ person cards<br/>([[links]] → concept graph)"] -.-> RULES
+```
+
+### 14.1 Profiles: the people model
+
+Person and topic cards are Markdown files under `profiles/<topic>/` (git-ignored), written as a **hub card** that
+links out to more specific notes with `[[wikilinks]]`, the same cascade as the memory notes (§3.2).
+[`brain/graph_ingest.py`](../brain/graph_ingest.py) mirrors them into the concept graph (cards → nodes, links → edges; links to nothing are dropped).
+An older per-person JSON registry sits behind [`brain/person_registry.py`](../brain/person_registry.py). The working rule for the model is "open the
+person's card before saying anything about them".
+
+### 14.2 Device → person: the presence watcher (the "network watching")
+
+The presence watcher (`scripts/*_presence.py`, cross-platform Python) answers one question: *is the owner's phone
+on the home network?*
+
+- **Detection:** every 60 s it pings the device's last-known address (to refresh the ARP cache) and reads the OS
+  neighbour table (`ip neigh show` on Linux, `arp -a` on Windows), keeping only the home subnet. Every 5 polls it
+  runs a parallel ping sweep of the subnet, so a device that got a new address from DHCP is found again. No
+  packet capture, router API or mDNS is used.
+- **Mapping:** the MAC address is the identity anchor (phones randomise MACs per network but keep one stable per
+  network). One tracked MAC maps to the owner, set in a git-ignored config. A separate roster of known MACs lets
+  the watcher log `unknown_device` once per run when something new joins.
+- **Debounce:** present on the first hit; away only after 5 misses in a row (~5 min). The first reading after a
+  start never notifies.
+- **Output:** a small state file (`present`, `since`, `last_check`, `misses`, …) and an event log (`arrived`,
+  `left`, `unknown_device`, …). Arrival/departure messages go through [`brain/attention_arbiter.py`](../brain/attention_arbiter.py), which makes the
+  camera the primary source for "arrived" and the network the primary source for "left", with dedupe windows so
+  the model doesn't greet twice.
+- **Stale = unknown, never away.** Every reader treats a state file older than ~10 min as *unknown*.
+  [`brain/resilience_supervisor.py`](../brain/resilience_supervisor.py) restarts a stale watcher (with a heal budget, and it respects a deliberate-off flag).
+
+### 14.3 Face → person
+
+- [`brain/insight_face_engine.py`](../brain/insight_face_engine.py): InsightFace `buffalo_l` (RetinaFace detector + ArcFace embedding), CUDA with CPU
+  fallback. The gallery is `faces/<person_id>/*.jpg` (git-ignored); one embedding per photo, and a match is the
+  **max** cosine across them (averaging hid unusual head angles). Positive ID at cosine ≥ 0.45.
+- **Sticky identity:** a confident identity keeps its place in the frame for 8 s, down to a 0.30 floor, so a
+  headset or a turned head doesn't flicker the name.
+- **Enrolment:** the `enroll_face` MCP tool saves frames from the live video loop and hot-reloads the gallery;
+  `face_db_reload` rebuilds it (and refuses to wipe the gallery if the folder is missing).
+- The host only believes a change after a face has been there 5 s (or gone 15 s), and reads the settled
+  `current_person` + confidence from `GET /api/v1/snapshot`.
+
+### 14.4 Voice → person
+
+[`voice/wren_voiceid.py`](../voice/wren_voiceid.py): a WeSpeaker ResNet34 ONNX model makes a 256-d embedding per utterance and compares it (max
+cosine) against enrolled voiceprints. Tools `voiceid_status / enroll / test / config`
+([`tools/system/voiceid_tool.py`](../tools/system/voiceid_tool.py)) manage it; the threshold and minimum clip length live in a small config. Verdicts:
+`matched`, `unknown`, `skipped` (too short), `cold`.
+
+In the SDK host, **only a matched voiceprint with a margin above the threshold gets full tools**; every other voice
+turn is talk-only and the gate fails closed. A voiceprint is treated as a hint, not a password. Very short clips
+(< 1.2 s, ≤ 4 words, no action words) can be labelled "most likely the owner" only if the owner was verified in
+the last 2 minutes, no other voice was heard since, and the network says the owner is home. Even then the turn
+stays untrusted.
+
+### 14.5 Unknown faces and the stranger gate
+
+- **Stranger gate** ([`brain/person_any.py`](../brain/person_any.py)): a face counts as a fair recognition attempt only if it is frontal
+  (yaw and pitch within 20°), ≥ 64 px, detector score ≥ 0.60, sharp, best similarity to everyone < 0.30, and not
+  a known fake (the liveness gate drops photos, screens and decoys). It has to be seen 5 times over ≥ 2 s before
+  it is a "stranger". One alert per stranger per 10 min.
+- **Study, silently** ([`tools/system/study_face_tool.py`](../tools/system/study_face_tool.py), [`brain/unknown_capture.py`](../brain/unknown_capture.py)): when an unknown face is seen and the
+  owner is away (or the network state is unknown), the head turns to the face, a burst of frames and a small
+  contact sheet are saved to a drafts folder, the stranger's embeddings are kept so a repeat visitor is
+  recognised as the same unknown, and the owner gets a DM. **The companion never speaks to the visitor.**
+
+### 14.6 Where it is weak (from the code's own comments)
+
+- "Unrecognised" usually means *can't see the face from here* (angle, helmet, VR headset, gaming headset), not
+  *stranger*. That is why the frontal stranger gate and the sticky identity exist; helmets and VR headsets were
+  the standing false alarms.
+- The network signal is slow (minutes) and only as good as one phone being on Wi-Fi; a person at the door can
+  beat their phone onto the network.
+- Short voice clips are unreliable (roughly 18 % error at 1 s vs 2 % at 3 s in the host's own measurement).
+- InsightFace's gender/age outputs are not loaded by default and are never treated as facts.
+- A dead watcher can leave a stale "present"; hence the stale-means-unknown rule and the age check in the
+  self-check (§9.6).
