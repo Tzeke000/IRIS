@@ -92,6 +92,8 @@ cat >> "$OUT/$NAME.prompt.md" <<'RULES'
 MEMORY (11-30: two helpers OOM-killed in one morning doing exactly this): everything you start runs INSIDE your memory cap.
 An mp world is ~7 G + its bots. NEVER run a second Godot (stills/renders, a debug script, another suite) while an mp world
 of yours is up; kill your leftover godot processes before each run; ONE suite at a time.
+KILL BY PID ONLY (12-06: a helper's `pkill godot` nearly killed other helpers' runs): NEVER pkill/killall/kill by NAME or
+pattern — other helpers' and Iris's Godot runs share this box. Record the PIDs you start and kill only those.
 BIG mp suites (mp/spleefmp: 5+ bots) blew a 20 G helper ALONE (11-30) — never run them in a helper; LIST them for Iris.
 STANDING RULES (appended to every helper prompt): the IRIS repo is PUBLIC. Never put real IP addresses, personal
 data, or secrets in tracked files or commit messages. Test fixtures must not contain LITERAL secret-shaped strings
