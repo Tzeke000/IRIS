@@ -79,6 +79,10 @@ if ! "$PY" "$ROOT/scripts/server/helper_skills.py" block "$PROMPT_FILE" --cwd "$
   printf 'MANDATORY FIRST STEP: load the skill helper-fleet-ops with the Skill tool before any other work.\n\n---\n\n' > "$OUT/$NAME.prompt.md.skills"
 fi
 cat "$OUT/$NAME.prompt.md.skills" "$PROMPT_FILE" > "$OUT/$NAME.prompt.md"; rm -f "$OUT/$NAME.prompt.md.skills"
+# (12-08) PRE-FLIGHT: every absolute script/tool path the brief names must PARSE (4 NPC rounds blamed the clock for a
+#   video tool that had never run) - the result goes on TOP of the brief; never blocks the launch
+PF="$(timeout 300 "$PY" "$ROOT/scripts/server/helper_preflight.py" "$PROMPT_FILE" 2>&1)"
+[ -n "$PF" ] && { printf '%s\n\n' "$PF" | cat - "$OUT/$NAME.prompt.md" > "$OUT/$NAME.prompt.md.pf" && mv "$OUT/$NAME.prompt.md.pf" "$OUT/$NAME.prompt.md"; echo "helper: $(head -1 <<<"$PF" | cut -c1-90)" >&2; }
 echo "helper: skills $(awk -F'\t' '$3=="core"{printf "%s%s", (n++?",":""), $1}' "$OUT/$NAME.skills.tsv")" >&2
 SID="$("$PY" -c 'import uuid; print(uuid.uuid4())')"   # the transcript lands at ~/.claude/projects/*/SID.jsonl
 # skills load only from the cwd's project (.claude/ is git-ignored, so worktrees have none) - else --add-dir the live repo
