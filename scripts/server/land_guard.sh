@@ -16,4 +16,10 @@ NEW=$(echo "$FAILS" | grep -v '^$' | grep -Ev "$ALLOW")
 CR=$(grep -hE '^✗ [^:]+: (CRASHED|KILLED)|no PASS/FAIL' "$LOG" 2>/dev/null)
 [ -z "$FAILS" ] && [ -z "$CR" ] && CR="RED with no FAIL lines (read $LOG)"
 [ -n "$NEW$CR" ] && { echo "land_guard: STOP — not verified pre-existing:"; printf '%s\n' "$NEW" "$CR" | grep -v '^$' | head -12; exit 4; }
-echo "land_guard: RED only on allowlisted pre-existing fails — continuing"; exit 0
+# (12-08) a RED land STOPS at its stage, so every later stage never runs — HF16 shipped past a test-stage red with ~85 % of its
+#   suites unrun. Count the suites the land PLANNED (its "suites for this land" + "smoke tier" lines) vs those that printed ✓/✗.
+FULL=$(grep -o 'full log: [^ )]*' "$OUT" | tail -1 | cut -d' ' -f3)
+PLAN=$(grep -hoE '(suites for this land|smoke tier \([0-9]+ from tiers.txt\)): .*' "$FULL" 2>/dev/null | sed 's/^[^:]*: //' | tr ' ' '\n' | grep -v '^$' | sort -u | wc -l)
+RAN=$(grep -hcE '^[✓✗◐] ' "$LOG" 2>/dev/null)
+[ "$PLAN" -gt 0 ] && [ "$RAN" -lt $(( PLAN * 9 / 10 )) ] && { echo "land_guard: STOP — the land stopped early: $RAN of $PLAN planned suites ran (a red stage skips every later stage). Run the rest (vr.sh regress --only …) or fix + re-land."; exit 4; }
+echo "land_guard: RED only on allowlisted pre-existing fails — continuing ($RAN of $PLAN planned suites ran)"; exit 0
