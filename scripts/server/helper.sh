@@ -171,13 +171,36 @@ tw = os.environ.get("TREE_WARN", "").strip()
 sk = os.environ.get("SKILLS_LINE", "").strip() or "skills_check=UNKNOWN (verify produced nothing)"
 sk_line = f" Skills: {sk}." + (" ⚠ It SKIPPED required skills - weigh its work accordingly."
                                if ("skills_missing=" in sk and "skills_missing=-" not in sk) else "")
+# (12-08) research briefs: count the web tools the helper REALLY called (tool_use blocks in its transcript — NOT a grep of its
+# stderr log, which never holds tool calls: that mistake made me tell Zeke cityresearch_1208 used 0 web calls when it ran 21 searches).
+# A search reads snippets; a fetch reads the page. If the brief asks for FETCHED sources and there were 0 fetches, say so.
+import glob, json
+web_line = ""
+try:
+    brief = open(f"state/helpers/{name}.prompt.md", encoding="utf-8").read()
+    if any(k in brief for k in ("FETCHED", "fetched sources", "Research (web", "real sources")):
+        cnt = {"search": 0, "fetch": 0}
+        for f in glob.glob(os.path.expanduser("~/.claude/projects/*/$SID.jsonl")) + glob.glob(os.path.expanduser("~/.claude/projects/*/$SID/**/*.jsonl"), recursive=True):   # + its subagents
+            for ln in open(f, encoding="utf-8", errors="replace"):
+                try: c = json.loads(ln).get("message", {}).get("content")
+                except Exception: continue
+                for b in (c if isinstance(c, list) else []):
+                    if isinstance(b, dict) and b.get("type") == "tool_use":
+                        nm, inp = b.get("name", ""), b.get("input", {}) or {}
+                        if nm == "WebSearch": cnt["search"] += 1
+                        elif nm in ("WebFetch", "mcp__cloak-browser__cloak_navigate") or (nm == "Agent" and inp.get("subagent_type") == "web-fetch"): cnt["fetch"] += 1
+        web_line = f" Web use in its transcript: {cnt['search']} searches, {cnt['fetch']} page fetches."
+        if cnt["fetch"] == 0:
+            web_line += (" ⚠ NO page was opened — its sources are search snippets" + (" or memory" if cnt["search"] == 0 else "") + "; verify key numbers before building on them.")
+except Exception as e:
+    web_line = f" web-check failed: {e!r}"
 tree_line = (" TREE GUARD after this helper (maybe its stray, maybe an older one): " + tw +
              " - land/regress/ship/export will REFUSE until it is removed.") if tw else ""
 iris_llm.submit(
     f"[HELPER DONE - automated, not Zeke] Out-of-process helper '{name}' exited rc={rc} after "
     f"{(time.time()-t0)/60:.0f} min. Report: /home/iris/IRIS/{rep} (log: state/helpers/{name}.log). "
     "Read the report, review/verify the work as usual, tell Zeke on Discord if it matters, then reply here "
-    "with one line (e.g. 'seen') via llm_reply." + sk_line + act_line + tree_line,
+    "with one line (e.g. 'seen') via llm_reply." + sk_line + web_line + act_line + tree_line,
     kind="helper_done", requester="helper:" + name, deadline_s=24 * 3600, priority=2)
 PYEOF
 exit \$rc
