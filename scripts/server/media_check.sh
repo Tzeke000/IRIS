@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# media_check.sh FILE... — CHECK AUDIO/VIDEO BEFORE IT GOES TO ZEKE (11-13).
+# media_check.sh FILE... — CHECK AUDIO/VIDEO/STILLS BEFORE THEY GO TO ZEKE (11-13; stills 12-09: decode + size, no duration).
 # Why: the first soundpass audition I sent (11-13) was CORRUPT — he got a broken file and the round trip was wasted.
 # A file that exists and has a size is not a file that plays. For each FILE this does:
 #   1. ffprobe: has an audio and/or video stream, duration > 0.2 s
@@ -19,7 +19,8 @@ for f in "$@"; do
   sz=$(stat -c %s "$f"); mb=$(python3 -c "print(f'{$sz/1048576:.1f}')")
   msg="$f: ${dur%.*}s ${kinds} ${mb} MB"
   if [ "$kinds" = none ]; then echo "✗ $msg — no streams"; bad=1; continue; fi
-  if python3 -c "import sys; sys.exit(0 if $dur > 0.2 else 1)"; then :; else echo "✗ $msg — duration ~0"; bad=1; continue; fi
+  still=0; case "${f,,}" in *.jpg|*.jpeg|*.png|*.webp|*.gif) still=1;; esac   # (12-09) a still has no duration: decode + size only
+  if [ $still = 0 ] && ! python3 -c "import sys; sys.exit(0 if $dur > 0.2 else 1)"; then echo "✗ $msg — duration ~0"; bad=1; continue; fi
   if [ -n "$errs" ]; then echo "✗ $msg — DECODE ERRORS: $(tr '\n' ' ' <<<"$errs" | cut -c1-200)"; bad=1; continue; fi
   if grep -q audio <<<"$kinds"; then
     mv=$(ffmpeg -nostdin -i "$f" -map 0:a:0 -af volumedetect -f null - 2>&1 | grep -o 'max_volume: [-0-9.]*' | awk '{print $2}')
