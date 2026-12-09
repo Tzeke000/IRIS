@@ -944,7 +944,19 @@ def _heads_down_cue_due(source, speak_out, spoke_on_purpose, tool_calls, voice_o
     """The heads-down completion cue (a silent turn did real work and I never spoke): never on a VR turn — he's in the
     headset, the room is empty, and the cue would hold the mouth my next temple line needs (11-05, docket I5)."""
     return (not speak_out) and (not spoke_on_purpose) and tool_calls >= HEADS_DOWN_MIN_TOOLS \
-        and not voice_off and (source or "") != "vr"
+        and not voice_off and (source or "") != "vr" and not _zeke_away()
+
+
+def _zeke_away(min_s: float = 1800.0, path: str = "") -> bool:
+    """(12-09) The wifi watcher has had Zeke AWAY for > 30 min ⇒ nobody to hear the cue (it spoke 3× to an empty room while he was on
+    Covert Crane). Wifi may only SUPPRESS speech, never permit it (CORE: voice gates on a live face). Unreadable ⇒ not away (fail-open)."""
+    try:
+        with open(path or os.path.join(REPO_ROOT, "state", "zeke_presence.json"), encoding="utf-8") as fh:
+            p = json.load(fh)
+        from datetime import datetime
+        return (not p.get("present")) and time.time() - datetime.fromisoformat(p["since"]).timestamp() > min_s
+    except Exception:
+        return False
 
 
 def _discord_reply_text(block):
