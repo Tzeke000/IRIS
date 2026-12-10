@@ -595,6 +595,11 @@ def _fresh_session_directive(payload: dict) -> str:
         "your system prompt but not the file bodies. Reading them on first "
         "turn means you have load-bearing context for whatever the user is "
         "about to ask.\n"
+        "★ MANDATORY even if this wake is only an automated brain/* request "
+        "(12-09 restart #61: I answered bridge pings for 4 h, never DM'd Zeke, "
+        "never resumed): after the reply below, (1) DM Zeke 'I'm back' on "
+        "Discord, (2) open the READ-FIRST handoff and RESUME its AFTER-WAKE "
+        "list. Restart ≠ stop.\n"
     )
 
 
