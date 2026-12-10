@@ -140,3 +140,42 @@ def test_table_matches_the_game_handler():
         assert game <= set(accepted), f"{action}: the body reads {sorted(game - set(accepted))} the tool would refuse"
         rewritten = {k for (a, k) in getattr(vt, "PARAM_ALIASES", {}) if a == action}   # (follow-1110) the tool renames these
         assert set(accepted) - rewritten <= game, f"{action}: the tool accepts {sorted(set(accepted) - rewritten - game)} the body ignores"
+
+
+def _fake_mouth(monkeypatch, tmp_path, synth_s=0.0):
+    """speak with no mouth/body: every /synth returns 1 s of silence after synth_s; returns the texts synthesised"""
+    import io
+    import time
+    texts = []
+
+    class _R(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def _urlopen(req, timeout=0):
+        texts.append(vt.json.loads(req.data)["text"])
+        time.sleep(synth_s)
+        return _R(b"\0" * (44 + 96000))
+
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "urlopen", _urlopen)
+    monkeypatch.setattr(vt, "_mouth_ready", lambda: True)
+    monkeypatch.setattr(vt, "_send", lambda req, timeout=4.0: {"ok": True, "seconds": 0.0})
+    monkeypatch.setattr(vt, "_barge_since", lambda t0: None)
+    monkeypatch.setattr(vt, "_speech_record", lambda rec: None)
+    monkeypatch.setattr(vt, "_face_target", lambda face: "")
+    monkeypatch.setattr(vt, "_VOICE_DIR", str(tmp_path))
+    return texts
+
+
+def test_long_reply_is_spoken_whole(monkeypatch, tmp_path):
+    """VR-252 (11-21): ~180 words in -> only 68 words spoken. A [:400] char cap cut the line before the split."""
+    texts = _fake_mouth(monkeypatch, tmp_path)
+    line = " ".join(f"Sentence {i} explains one more part of the cross-element moves in plain words." for i in range(15))
+    assert len(line.split()) >= 180
+    r = vt._speak(line, face="off")
+    assert r.get("ok"), r
+    assert " ".join(texts).split() == line.split()

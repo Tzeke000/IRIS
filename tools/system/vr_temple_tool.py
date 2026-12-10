@@ -267,7 +267,7 @@ def _speak(text: str, face: Any = "auto") -> dict[str, Any]:
     import os
     import time
     import urllib.request
-    text = _speakable(text).strip()[:400]
+    text = _speakable(text).strip()   # no char cap: a [:400] slice cut long replies at ~68 words (VR-252)
     if not text:
         return {"ok": False, "error": "no text"}
     ready = _mouth_ready()
