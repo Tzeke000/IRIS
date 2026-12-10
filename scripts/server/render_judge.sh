@@ -36,6 +36,10 @@ Be nitpicky. Every gap must be ACTIONABLE: name exactly what gives the impressio
 Reply with ONLY one JSON object: {"composition":n,"lighting":n,"materials":n,"details":n,"total":n,
 "verdict":"ship"|"iterate","gaps":["..."],"best_thing":"..."}. verdict is "ship" only when total >= 8.
 EOF
+# (12-05) Claude Code scrubs CLAUDE_CODE_OAUTH_TOKEN from tool subprocesses ⇒ a judge launched from a helper's/Iris's Bash fell back to
+# the expired interactive login ("Failed to authenticate"). Load the long-lived token from its systemd environment.d file when missing.
+TOK=$HOME/.config/environment.d/90-claude-token.conf
+[ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -r "$TOK" ] && { set -a; . "$TOK"; set +a; }
 cd "$W" && "$(command -v claude || echo "$HOME/.local/bin/claude")" -p --model "${JUDGE_MODEL:-claude-opus-5-5}" \
   --effort "${JUDGE_EFFORT:-low}" --setting-sources project --strict-mcp-config --settings '{"disableAllHooks": true}' \
   --allowedTools Read --add-dir "$W" --output-format text < "$W/prompt.md" > "$W/raw.txt" || { cat "$W/raw.txt" >&2; exit 2; }
