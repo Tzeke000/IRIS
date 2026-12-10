@@ -149,11 +149,25 @@ def _sentences(text: str) -> list[str]:
 # piece whole (measured idle: ~0.13 s + 0.36 s per second of audio — 5 words 0.7 s, 15 words 1.5 s, 30 words 2.6 s, and
 # up to ~2× that while the V100 is busy), so time-to-first-word is the FIRST PIECE's length. _sentences folded a short
 # opener ("Okay!", "Yes.") INTO the next sentence and never split a long one, so a 22-word first sentence was 4 s.
-# Now the first piece is the opener alone, or the first clause of a long sentence (≤ FIRST_MAX_WORDS, cut at , ; : — or
-# before a joining word); the rest follow sentence by sentence, rendered while the first one plays.
-FIRST_MAX_WORDS = 8
+# The first piece is the opener alone or ≤ FIRST_MAX_WORDS (cut at , ; : — or before a joining word); every next piece
+# is ≤ 2× the words of the one before (VR-322, 12-10): synth ≈ 0.13 s + 0.11 s/word vs audio ≈ 0.28 s/word (mouth
+# /stats), so a piece twice as long is rendered while the previous one plays. Was: a 1–8-word head + the WHOLE rest of
+# the sentence ⇒ "Okay!" then 2.5 s of silence while 23 words rendered (offline model: 8.2 s of gaps over 10 lines).
+FIRST_MAX_WORDS = 6
 _JOINERS = {"and", "but", "so", "because", "which", "that", "when", "while", "where", "if", "then", "or", "though",
             "although", "since", "until", "unless", "with", "to", "for"}
+
+
+def _cut(words: list[str], cap: int) -> int:
+    """where to end a piece of ≤ cap words (len(words) > cap + 2): the latest clause end, else before a joiner, else cap"""
+    import re
+    for i in range(cap, 2, -1):
+        if re.search(r"[,;:\u2014\u2013]$|^[-\u2014\u2013]$", words[i - 1]):
+            return i
+    for i in range(cap, 3, -1):
+        if words[i].lower().strip(",.") in _JOINERS:
+            return i
+    return cap
 
 
 def _pieces(text: str) -> list[str]:
@@ -161,25 +175,17 @@ def _pieces(text: str) -> list[str]:
     sents = [p.strip() for p in re.split(r"(?<=[.!?])\s+", text.strip()) if p.strip()]
     if not sents:
         return [text]
-    first, rest = sents[0], sents[1:]
-    words = first.split()
-    head = None
-    if len(words) > FIRST_MAX_WORDS:
-        for i in range(min(len(words), FIRST_MAX_WORDS + 2) - 1, 2, -1):     # a clause end after ≥ 3 words, latest first
-            if re.search(r"[,;:\u2014\u2013]$|\s-$", words[i - 1]) and i <= FIRST_MAX_WORDS + 2 and len(words) - i >= 3:
-                head = i
-                break
-        if head is None:
-            for i in range(FIRST_MAX_WORDS, 3, -1):                           # before a joining word
-                if words[i].lower().strip(",.") in _JOINERS and len(words) - i >= 3:
-                    head = i
-                    break
-        if head is None and len(words) - FIRST_MAX_WORDS >= 4:
-            head = FIRST_MAX_WORDS - 1
-    out = [" ".join(words[:head]), " ".join(words[head:])] if head else [first]
-    for sp in _sentences(" ".join(rest)) if rest else []:
-        out.append(sp)
-    return [x for x in out if x]
+    out: list[str] = []
+    cap = FIRST_MAX_WORDS
+    for sent in sents[:1] + (_sentences(" ".join(sents[1:])) if sents[1:] else []):
+        words = sent.split()
+        while len(words) > cap + 2:                     # +2: never strand a 1–2-word tail
+            i = _cut(words, cap)
+            out.append(" ".join(words[:i]))
+            words, cap = words[i:], max(cap, 2 * i)
+        out.append(" ".join(words))
+        cap = max(cap, 2 * len(words))
+    return out
 
 
 def _mouth_ready() -> Any:
@@ -335,9 +341,11 @@ def _speak(text: str, face: Any = "auto") -> dict[str, Any]:
             first_s = round(time.time() - t0, 2)
         secs = float(out.get("seconds", 0.0))
         _start = max(play_end, time.time())
+        if k:
+            rec["gap_s"] = round(rec.get("gap_s", 0.0) + _start - play_end, 3)   # silence between pieces (VR-322)
         play_end = _start + secs
         spans.append([round(_start, 3), round(play_end, 3)])
-        rec["timing"] = timing
+        rec.update(timing=timing, first_word_s=first_s)
         _speech_record(rec)
         total += secs
         nbytes += len(wav)
@@ -366,6 +374,7 @@ _ACTIVITY = "/home/iris/IRIS/state/vr_temple/voice_activity.json"
 # cut, by, heard_n}. Read by the host (continuation merge, "yes" after my question) and vr_hear (no backchannel
 # over my own line). Plain observation of my own mouth - written whether or not the turn-taking flags are on.
 _SPEECH = "/home/iris/IRIS/state/vr_temple/my_speech.json"
+_SPEECH_LOG = "/home/iris/IRIS/state/vr_temple/speak_timing.jsonl"
 
 
 def _speech_record(rec: dict[str, Any]) -> None:
@@ -374,6 +383,9 @@ def _speech_record(rec: dict[str, Any]) -> None:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(rec, f)
         os.replace(tmp, _SPEECH)
+        if rec.get("state") != "speaking":               # one line per finished line: first word + gaps over time
+            with open(_SPEECH_LOG, "a", encoding="utf-8") as f:
+                f.write(json.dumps({k: rec.get(k) for k in ("t0", "state", "first_word_s", "gap_s", "timing")}) + "\n")
     except Exception:
         pass
 

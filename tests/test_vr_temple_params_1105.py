@@ -142,11 +142,12 @@ def test_table_matches_the_game_handler():
         assert set(accepted) - rewritten <= game, f"{action}: the tool accepts {sorted(set(accepted) - rewritten - game)} the body ignores"
 
 
-def _fake_mouth(monkeypatch, tmp_path, synth_s=0.0):
-    """speak with no mouth/body: every /synth returns 1 s of silence after synth_s; returns the texts synthesised"""
+def _fake_mouth(monkeypatch, tmp_path, scale=0.0):
+    """speak with no mouth/body. Each /synth sleeps the mouth's MEASURED time for its words (12-10 /stats: 0.131 s +
+    0.112 s/word; audio 0.276 s/word), × scale; the body reports that audio length. Returns (texts, speech records)."""
     import io
     import time
-    texts = []
+    texts, recs = [], []
 
     class _R(io.BytesIO):
         def __enter__(self):
@@ -157,25 +158,54 @@ def _fake_mouth(monkeypatch, tmp_path, synth_s=0.0):
 
     def _urlopen(req, timeout=0):
         texts.append(vt.json.loads(req.data)["text"])
-        time.sleep(synth_s)
+        time.sleep(scale * (0.131 + 0.112 * len(texts[-1].split())))
         return _R(b"\0" * (44 + 96000))
 
     import urllib.request
     monkeypatch.setattr(urllib.request, "urlopen", _urlopen)
     monkeypatch.setattr(vt, "_mouth_ready", lambda: True)
-    monkeypatch.setattr(vt, "_send", lambda req, timeout=4.0: {"ok": True, "seconds": 0.0})
+    monkeypatch.setattr(vt, "_send", lambda req, timeout=4.0: {"ok": True, "seconds": scale * 0.276 * len(texts[-1].split())})
     monkeypatch.setattr(vt, "_barge_since", lambda t0: None)
-    monkeypatch.setattr(vt, "_speech_record", lambda rec: None)
+    monkeypatch.setattr(vt, "_speech_record", lambda rec: recs.append(dict(rec)))
     monkeypatch.setattr(vt, "_face_target", lambda face: "")
     monkeypatch.setattr(vt, "_VOICE_DIR", str(tmp_path))
-    return texts
+    return texts, recs
 
 
 def test_long_reply_is_spoken_whole(monkeypatch, tmp_path):
     """VR-252 (11-21): ~180 words in -> only 68 words spoken. A [:400] char cap cut the line before the split."""
-    texts = _fake_mouth(monkeypatch, tmp_path)
+    texts, _ = _fake_mouth(monkeypatch, tmp_path)
     line = " ".join(f"Sentence {i} explains one more part of the cross-element moves in plain words." for i in range(15))
     assert len(line.split()) >= 180
     r = vt._speak(line, face="off")
     assert r.get("ok"), r
     assert " ".join(texts).split() == line.split()
+
+
+LINES = ["Okay! I can hear you now, and the temple sounds a lot quieter than it did this morning when the players were here.",
+         "I'm right behind you. Turn around and you'll see me floating next to the big blue cube you built earlier today.",
+         "Welcome back, it's good to see you again in here; do you want to keep testing the bikes or try something new?"]
+
+
+@pytest.mark.parametrize("line", LINES)
+def test_pieces_grow_so_the_next_renders_while_one_plays(line):
+    """VR-322: the first piece is short (first word fast) and each next piece ≤ 2× the last (+2), so it is synthesised
+    while the previous one plays. Was: a short head + the WHOLE rest of the sentence ⇒ seconds of silence after it."""
+    ps = vt._pieces(line)
+    assert " ".join(ps).split() == line.split()
+    n = [len(p.split()) for p in ps]
+    assert n[0] <= vt.FIRST_MAX_WORDS + 2, n
+    assert all(b <= max(vt.FIRST_MAX_WORDS, 2 * a) + 2 for a, b in zip(n, n[1:])), n
+
+
+def test_speak_has_no_gap_between_pieces(monkeypatch, tmp_path):
+    """VR-322 end to end through _speak with the mouth's measured speed (×0.3): first word ≤ an 8-word synth, the
+    pieces play back to back, and the record carries first_word_s + gap_s (logged per line in speak_timing.jsonl)."""
+    s = 0.3
+    texts, recs = _fake_mouth(monkeypatch, tmp_path, scale=s)
+    r = vt._speak(LINES[1], face="off")
+    assert r.get("ok"), r
+    last = recs[-1]
+    assert last["state"] == "done"
+    assert last["first_word_s"] <= s * (0.131 + 0.112 * 8) + 0.05, last
+    assert last.get("gap_s", 0.0) <= 0.05, last
