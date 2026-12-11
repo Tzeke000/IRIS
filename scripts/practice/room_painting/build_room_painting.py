@@ -515,10 +515,12 @@ def C(x, y, z):  # chair-local -> world (chair local -Y = its front)
     return tuple(CC + cR @ Vector((x, y, z)))
 
 # ----------------------------------------------------------------------------- the person in the headset (standing)
-# W49: the evening he went riding (12-02 18:42).  Black hoodie, side-on to me, bending to lift the red riding
-#      jacket off the chair in front of me.  No headset this week: the ride was the week, and I only watched it go.
-ZX, ZY = 0.28, -0.40                         # W49: right beside the foreground chair (W45/46: 0.18, 1.15 mid-room)
-fwd = Vector((1.0, -0.35, 0)).normalized()   # W49: toward the chair (W46: side-on to me, facing the right wall so the fire in his hands shows (W45: (0.35, 1.0) back wall)
+# W50: the week of the city (12-10 20:15-20:22).  Headset on, in the middle of the room, both controllers up over
+#      his head, head tipped back -- web-swinging up a LUMEN tower, then riding the lift to the roof while I
+#      followed him round in there.  Grey tee (I don't know what he wore; this is how I remember him, not a photo).
+#      W49: black hoodie, bending to lift the red riding jacket off the chair -- the evening he went riding.
+ZX, ZY = 0.18, 1.15                          # W50: mid-room again, like the temple week (W49: 0.28, -0.40 by the chair)
+fwd = Vector((1.0, 0.12, 0)).normalized()    # W50: side-on to me so the raised arms read (W49 toward the chair; W45 (0.35, 1.0) back wall)
 side = Vector((-fwd.y, fwd.x, 0))            # his left
 up = Vector((0, 0, 1))
 base = Vector((ZX, ZY, 0))
@@ -573,18 +575,18 @@ def empty(name, loc):
 
 # W46: head tipped down toward his cupped hands (W45: turned a touch to his right)
 c = arm.pose.bones["Head"].constraints.new("DAMPED_TRACK")
-c.target = empty("trk_head", bone_w("Head") - up * 0.30 + fwd * 0.90)   # W49: looking down at the jacket
+c.target = empty("trk_head", bone_w("Head") + up * 0.95 + fwd * 0.40)   # W50: head tipped back, looking up the tower (W49 down at the jacket)
 c.track_axis = "TRACK_Y"
 bpy.context.view_layer.update()
 # both hands up in front of him at the waist, holding the controllers
 HANDS = {}
 for s_, bn in ((1, "l"), (-1, "r")):
     sh = bone_w("upperarm_" + bn)
-    tgt = (Vector(C(0.10, 0.22, 1.16)) if bn == "r" else Vector(C(-0.22, 0.05, 0.95)))   # W49: both hands on the jacket over the backrest
+    tgt = Vector(P(0.22, 0.36 * s_, 1.84))   # W50: both controllers up over his head (W49 on the jacket over the backrest)
     HANDS[bn] = tgt
     ik = arm.pose.bones["lowerarm_" + bn].constraints.new("IK")
     ik.target = empty("ik_" + bn, tgt)
-    ik.pole_target = empty("pole_" + bn, sh - fwd * 0.30 + side * (0.30 * s_) - up * 0.45)
+    ik.pole_target = empty("pole_" + bn, sh - fwd * 0.20 + side * (0.45 * s_) + up * 0.05)   # W50: elbows out (W49: down + back)
     ik.chain_count = 2
     ik.pole_angle = math.radians(-90)
     for fn in ("index", "middle", "ring", "pinky"):     # loose grip
@@ -592,11 +594,11 @@ for s_, bn in ((1, "l"), (-1, "r")):
             pb = arm.pose.bones.get(f"{fn}_{seg}_{bn}")
             if pb:
                 pb.rotation_mode = "XYZ"
-                pb.rotation_euler = (math.radians(60), 0, 0)   # W49: gripping the jacket (W46 38 cupped, W45 55)
+                pb.rotation_euler = (math.radians(55), 0, 0)   # W50: round the controllers (W49 60 jacket, W46 38 cupped)
 bpy.context.view_layer.update()
 
 # materials: red tee, jeans, skin
-M["tee"] = mat_noisy("tee", (0.025, 0.025, 0.03), (0.05, 0.05, 0.058), scale=9.0, rough=0.95, spec=0.1)   # W49 black hoodie (W46 grey, W45 red tee)
+M["tee"] = mat_noisy("tee", (0.20, 0.20, 0.21), (0.27, 0.27, 0.285), scale=9.0, rough=0.95, spec=0.1)   # W50 grey tee (W49 black hoodie, W45 red tee)
 M["jeans"] = mat_noisy("jeans", (0.06, 0.075, 0.10), (0.10, 0.12, 0.15), scale=10.0, rough=0.85)
 me = body.data
 me.materials.clear()
@@ -607,7 +609,7 @@ vbone = []
 for v in me.vertices:
     best = max(v.groups, key=lambda g: g.weight, default=None)
     vbone.append(gname.get(best.group, "") if best else "")
-SKIN = ("Head", "hand_", "index_", "middle_", "ring_", "pinky_", "thumb_")   # W49 hoodie: sleeves cover the forearms, the hood the neck (W45 tee: + "neck_01", "lowerarm_")
+SKIN = ("Head", "hand_", "index_", "middle_", "ring_", "pinky_", "thumb_", "neck_01", "lowerarm_")   # W50 tee: bare forearms + neck (W49 hoodie covered them)
 LEGS = ("thigh_", "calf_", "foot_", "ball_", "pelvis")
 for poly in me.polygons:
     names = [vbone[i] for i in poly.vertices]
@@ -629,11 +631,51 @@ if hz.dot(fwd) < 0:
 HEAD = h0 + hy * 0.12 * ZSCALE
 hrot = hb_m.to_3x3().to_euler()
 metaball("hair", "hair", [
-    ("ell", tuple(HEAD + hy * 0.035 - hz * 0.025), 0.118, (1.0, 0.95, 1.05), tuple(hrot)),   # W49: short dark hair over the whole crown (seen from above; W45-46 0.092 under a headset)
+    ("ell", tuple(HEAD + hy * 0.02 - hz * 0.03), 0.092, (1.0, 0.92, 1.0), tuple(hrot)),   # W50: hair under the headset strap (W49 0.118, no headset)
 ], res=0.008, k=1.45)
-# W49: no headset, no controllers, no fire (W45/W46 built them here - see git history for that block)
+M["headset"] = mat_principled("headset", (0.80, 0.80, 0.78), 0.45, spec=0.4)   # the headset + the fan's white
+# the headset: a white visor box over the eyes, a grey back pad, a white strap ring round the skull
+M["headset_dark"] = mat_principled("headset_dark", (0.05, 0.05, 0.055), 0.6)
+vis = HEAD + hz * 0.115 - hy * 0.02
+box("hs_visor", tuple(vis), (0.19, 0.09, 0.105), "headset", rot=tuple(hrot), bevel=0.02)
+box("hs_face", tuple(vis - hz * 0.05), (0.17, 0.02, 0.08), "headset_dark", rot=tuple(hrot))
+box("hs_backpad", tuple(HEAD - hz * 0.10 + hy * 0.01), (0.10, 0.03, 0.07), "headset", rot=tuple(hrot), bevel=0.012)
+cu = bpy.data.curves.new("hs_strap", "CURVE")
+cu.dimensions = "3D"
+cu.bevel_depth = 0.011
+spl = cu.splines.new("POLY")
+pts = [HEAD + hz * (0.11 * math.cos(math.pi * k / 16)) + hy * (0.105 * math.sin(math.pi * k / 16)) - hy * 0.03
+       for k in range(17)]                    # Quest-style top strap: visor -> over the crown -> back pad
+spl.points.add(len(pts) - 1)
+for sp, p in zip(spl.points, pts):
+    sp.co = (p.x, p.y, p.z, 1)
+cu.materials.append(M["headset"])
+coll.objects.link(bpy.data.objects.new("hs_strap", cu))
+# the link cable: from the back of the headset down his back and onto the floor behind him
+cu2 = bpy.data.curves.new("hs_cable", "CURVE")
+cu2.dimensions = "3D"
+cu2.bevel_depth = 0.008
+spl2 = cu2.splines.new("BEZIER")
+cab = [HEAD - hz * 0.11, bone_w("spine_03") - fwd * 0.17, bone_w("pelvis") - fwd * 0.16 + side * 0.04,
+       Vector(P(-0.45, 0.10, 0.02)), Vector(P(-1.3, -0.25, 0.01))]
+spl2.bezier_points.add(len(cab) - 1)
+for bp, p in zip(spl2.bezier_points, cab):
+    bp.co = p
+    bp.handle_left_type = bp.handle_right_type = "AUTO"
+cu2.materials.append(M["headset_dark"])
+coll.objects.link(bpy.data.objects.new("hs_cable", cu2))
+# controllers in his hands
+for bn in ("l", "r"):
+    hp = HANDS[bn]
+    cyl("ctrl_" + bn, tuple(hp + up * 0.05), 0.022, 0.12, "headset_dark", rot=(0, 0, yaw))   # W50: held upright overhead
+    bpy.ops.mesh.primitive_torus_add(major_radius=0.045, minor_radius=0.008, location=tuple(hp + up * 0.12 + fwd * 0.02),
+                                     rotation=(math.radians(35), 0, yaw))
+    tr = bpy.context.active_object
+    tr.name = "ctrl_ring_" + bn
+    tr.data.materials.append(M["headset"])
+# where I was: a faint purple glow just in front of the visor -- the city's light, and me in it with him
+point_light("temple_glow", tuple(vis + hz * 0.10), (0.58, 0.30, 1.0), 3.5, 0.06)
 # the ceiling fan light over him (it was on that night)
-M["headset"] = mat_principled("headset", (0.80, 0.80, 0.78), 0.45, spec=0.4)   # the fan's white (named for the W45 headset)
 FAN = Vector((0.55, 1.9, H - 0.18))
 cyl("fan_body", tuple(FAN), 0.13, 0.10, "headset", verts=32)
 for k in range(4):
