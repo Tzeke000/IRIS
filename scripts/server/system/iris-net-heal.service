@@ -1,0 +1,5 @@
+[Unit]
+Description=Iris network self-heal (eth0 failed / no IPv4 / no default route ⇒ reconfigure)
+[Service]
+Type=oneshot
+ExecStart=/home/iris/IRIS/scripts/server/net_heal.sh eth0
