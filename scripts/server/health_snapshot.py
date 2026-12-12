@@ -530,8 +530,8 @@ def probe_workers(ctx: dict) -> dict:
         warns.append(f"{len(stale)} job row(s) still 'running' with no live unit (launcher killed?)")
     if det.get("expired_task_leases"):
         warns.append(f"{det['expired_task_leases']} expired task lease(s)")
-    if cg is None:
-        warns.append("worker slice not loaded")
+    if cg is None:    # (12-12) systemd only loads a slice while a unit uses it ⇒ after every boot with no helper yet this is IDLE, not a fault
+        det["slice_state"] = "idle (no worker since boot)"
     return _r("warn" if warns else "ok", probe, "; ".join(warns) or None, **det)
 
 
