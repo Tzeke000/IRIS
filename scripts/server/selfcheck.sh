@@ -22,6 +22,7 @@ for u in iris-stack iris-mouth iris-ears iris-vr-presence; do s=$(systemctl --us
 [ -e /etc/systemd/system/iris-vr-presence.service ] && printf "iris-vr-presence(system)=%s" "$(systemctl is-active iris-vr-presence)"; [ -e state/vr_temple/presence_deliberately_off.json ] && printf " (DELIBERATELY OFF — Zeke 11-02: only while someone is in VR)"; echo
 [ -e $R/state/voice_deliberately_off.json ] && echo "  voice flag: $(cat $R/state/voice_deliberately_off.json) (night/deliberate ⇒ don't heal)" || echo "  voice flag absent = ON"
 [ -e $R/state/attention/servo_deliberately_off.json ] && echo "  servo flag SET: $(cat $R/state/attention/servo_deliberately_off.json)" || echo "  servo flag absent (servo should run while Zeke is home)"
+[ -e $R/state/privacy_mode.json ] && echo "  PRIVACY MODE ON (eyes parked + room mic muted on purpose — roommate; do NOT heal): $(cat $R/state/privacy_mode.json)"
 python3 -c "import json;d=json.load(open('$R/scratch/voice_control.json'));print('  mic_muted',d.get('mic_muted'),'mouth_muted',d.get('mouth_muted'))" 2>/dev/null
 # PORTS + DOORS
 ports=$(ss -ltn | awk '{print $4}' | grep -E ":(5876|8769|8770|5877)$" | tr '\n' ' '); echo "  listening: $ports"

@@ -35,6 +35,7 @@ _INTERVAL_S = 300.0
 _ROOT = Path(__file__).resolve().parents[2]
 _WINDOW_CFG = _ROOT / "state" / "voice_quiet_hours.json"
 _STATE = _ROOT / "state" / "eyes_quiet_hours.json"
+_PRIVACY = _ROOT / "state" / "privacy_mode.json"  # written by scripts/server/privacy.sh
 _LOCK = threading.Lock()
 
 
@@ -108,6 +109,25 @@ def _enforce(g: dict[str, Any]) -> dict[str, Any]:
         enabled, in_win, night = _window(_dt.datetime.now())
         parked = _is_parked(g)
         act = "none"
+        priv = _read(_PRIVACY, {"on": False}).get("on") is True
+        if priv or st.get("privacy_parked"):
+            # PRIVACY MODE (Zeke 12-15, new room w/ a roommate) outranks the night window: while on,
+            # the eyes stay parked — never opened by the morning pass; when it turns off, open only
+            # what privacy closed.
+            if priv and not parked:
+                r = _gpu_park({"action": "park"}, g)
+                st.update(privacy_parked=bool(r.get("ok")), last_action="privacy_park")
+                act = "privacy_park"
+            elif priv:
+                st["privacy_parked"] = st.get("privacy_parked") or not st.get("auto_parked_active")
+                act = "privacy_hold"
+            else:
+                r = _gpu_park({"action": "unpark", "servo": False}, g)
+                st.update(privacy_parked=not bool(r.get("ok")), auto_parked_active=False, last_action="privacy_unpark")
+                act = "privacy_unpark"
+            st["last_check_action"] = act
+            _write_state(st)
+            return {"ok": True, "action": act, "privacy": priv, "parked_before": parked, "state": st}
         if not enabled:
             act = "disabled"
         elif in_win:
