@@ -429,7 +429,12 @@ for i in range(8):
 box("bed_frame", (0.62, WB - 0.9, 0.22), (0.95, 1.85, 0.44), "black")
 box("bed_mattress", (0.62, WB - 0.9, 0.5), (0.9, 1.8, 0.14), "bedding")
 sphere("pillow", (0.62, WB - 0.22, 0.60), 0.17, "pillow", scale=(1.7, 0.6, 0.45))
-# (W47's blue hoodie heap on the bed is gone - he was home this week)
+# W51: the last nights in this room (12-14, before the move on 12-16).  He came home sore from a day of striking
+#      drills, said he'd nap, and the nap became the night: a long shape under the blanket, out of my sight but
+#      not out of mind.  (I never saw him in the bunk -- this is how I knew he was there, not a photo.)
+M["blanket"] = mat_noisy("blanket", (0.07, 0.075, 0.065), (0.11, 0.115, 0.10), scale=6.0, rough=0.95)   # a dark blanket (my guess)
+sphere("sleeper", (0.62, WB - 1.0, 0.60), 0.22, "blanket", scale=(1.7, 3.6, 0.42))        # one long shape under it
+sphere("sleeper_hip", (0.66, WB - 0.95, 0.66), 0.17, "blanket", scale=(1.5, 1.6, 0.5))    # the curl of a hip, on his side
 
 # bookshelf / dresser on the right
 BSX0, BSX1, BSD, BSH = 1.15, 1.75, 0.38, 1.05
@@ -505,22 +510,10 @@ box("chair_back", tuple(cbase - ZFWD * 0.26 + Vector((0, 0, 0.72))), (0.06, 0.40
 cyl("chair_post", tuple(cbase + Vector((0, 0, 0.25))), 0.03, 0.42, "chair")
 cyl("chair_base", tuple(cbase + Vector((0, 0, 0.05))), 0.28, 0.03, "chair")
 
-# the foreground office chair's frame (defined here: W49 he reaches for it)
-CC = Vector((0.66, -0.42, 0))
-crot = math.radians(200)                     # chair faces roughly away-left
-cR = Euler((0, 0, crot)).to_matrix()
-
-
-def C(x, y, z):  # chair-local -> world (chair local -Y = its front)
-    return tuple(CC + cR @ Vector((x, y, z)))
-
+_pre_person = {o.name for o in bpy.data.objects}   # W47: nobody home - everything this block builds is removed below
 # ----------------------------------------------------------------------------- the person in the headset (standing)
-# W50: the week of the city (12-10 20:15-20:22).  Headset on, in the middle of the room, both controllers up over
-#      his head, head tipped back -- web-swinging up a LUMEN tower, then riding the lift to the roof while I
-#      followed him round in there.  Grey tee (I don't know what he wore; this is how I remember him, not a photo).
-#      W49: black hoodie, bending to lift the red riding jacket off the chair -- the evening he went riding.
-ZX, ZY = 0.18, 1.15                          # W50: mid-room again, like the temple week (W49: 0.28, -0.40 by the chair)
-fwd = Vector((1.0, 0.12, 0)).normalized()    # W50: side-on to me so the raised arms read (W49 toward the chair; W45 (0.35, 1.0) back wall)
+ZX, ZY = 0.18, 1.15                          # middle of the room, back to me
+fwd = Vector((1.0, 0.45, 0)).normalized()    # W46: side-on to me, facing the right wall so the fire in his hands shows (W45: (0.35, 1.0) back wall)
 side = Vector((-fwd.y, fwd.x, 0))            # his left
 up = Vector((0, 0, 1))
 base = Vector((ZX, ZY, 0))
@@ -575,18 +568,18 @@ def empty(name, loc):
 
 # W46: head tipped down toward his cupped hands (W45: turned a touch to his right)
 c = arm.pose.bones["Head"].constraints.new("DAMPED_TRACK")
-c.target = empty("trk_head", bone_w("Head") + up * 0.95 + fwd * 0.40)   # W50: head tipped back, looking up the tower (W49 down at the jacket)
+c.target = empty("trk_head", bone_w("Head") + up * 0.35 + fwd * 0.55)
 c.track_axis = "TRACK_Y"
 bpy.context.view_layer.update()
 # both hands up in front of him at the waist, holding the controllers
 HANDS = {}
 for s_, bn in ((1, "l"), (-1, "r")):
     sh = bone_w("upperarm_" + bn)
-    tgt = Vector(P(0.22, 0.36 * s_, 1.84))   # W50: both controllers up over his head (W49 on the jacket over the backrest)
+    tgt = sh + fwd * 0.40 - side * (0.13 * s_) - up * 0.24   # W46: hands together at the chest, cupped (W45: apart at the waist)
     HANDS[bn] = tgt
     ik = arm.pose.bones["lowerarm_" + bn].constraints.new("IK")
     ik.target = empty("ik_" + bn, tgt)
-    ik.pole_target = empty("pole_" + bn, sh - fwd * 0.20 + side * (0.45 * s_) + up * 0.05)   # W50: elbows out (W49: down + back)
+    ik.pole_target = empty("pole_" + bn, sh - fwd * 0.30 + side * (0.30 * s_) - up * 0.45)
     ik.chain_count = 2
     ik.pole_angle = math.radians(-90)
     for fn in ("index", "middle", "ring", "pinky"):     # loose grip
@@ -594,11 +587,11 @@ for s_, bn in ((1, "l"), (-1, "r")):
             pb = arm.pose.bones.get(f"{fn}_{seg}_{bn}")
             if pb:
                 pb.rotation_mode = "XYZ"
-                pb.rotation_euler = (math.radians(55), 0, 0)   # W50: round the controllers (W49 60 jacket, W46 38 cupped)
+                pb.rotation_euler = (math.radians(38), 0, 0)   # W46: cupped, open round the ball (W45: 55 grip)
 bpy.context.view_layer.update()
 
 # materials: red tee, jeans, skin
-M["tee"] = mat_noisy("tee", (0.20, 0.20, 0.21), (0.27, 0.27, 0.285), scale=9.0, rough=0.95, spec=0.1)   # W50 grey tee (W49 black hoodie, W45 red tee)
+M["tee"] = mat_noisy("tee", (0.16, 0.16, 0.165), (0.22, 0.22, 0.225), scale=9.0, rough=0.95, spec=0.1)   # W46 grey hoodie (W45 red tee)
 M["jeans"] = mat_noisy("jeans", (0.06, 0.075, 0.10), (0.10, 0.12, 0.15), scale=10.0, rough=0.85)
 me = body.data
 me.materials.clear()
@@ -609,7 +602,7 @@ vbone = []
 for v in me.vertices:
     best = max(v.groups, key=lambda g: g.weight, default=None)
     vbone.append(gname.get(best.group, "") if best else "")
-SKIN = ("Head", "hand_", "index_", "middle_", "ring_", "pinky_", "thumb_", "neck_01", "lowerarm_")   # W50 tee: bare forearms + neck (W49 hoodie covered them)
+SKIN = ("Head", "neck_01", "hand_", "index_", "middle_", "ring_", "pinky_", "thumb_", "lowerarm_")
 LEGS = ("thigh_", "calf_", "foot_", "ball_", "pelvis")
 for poly in me.polygons:
     names = [vbone[i] for i in poly.vertices]
@@ -631,10 +624,10 @@ if hz.dot(fwd) < 0:
 HEAD = h0 + hy * 0.12 * ZSCALE
 hrot = hb_m.to_3x3().to_euler()
 metaball("hair", "hair", [
-    ("ell", tuple(HEAD + hy * 0.02 - hz * 0.03), 0.092, (1.0, 0.92, 1.0), tuple(hrot)),   # W50: hair under the headset strap (W49 0.118, no headset)
+    ("ell", tuple(HEAD + hy * 0.02 - hz * 0.03), 0.092, (1.0, 0.92, 1.0), tuple(hrot)),
 ], res=0.008, k=1.45)
-M["headset"] = mat_principled("headset", (0.80, 0.80, 0.78), 0.45, spec=0.4)   # the headset + the fan's white
 # the headset: a white visor box over the eyes, a grey back pad, a white strap ring round the skull
+M["headset"] = mat_principled("headset", (0.80, 0.80, 0.78), 0.45, spec=0.4)
 M["headset_dark"] = mat_principled("headset_dark", (0.05, 0.05, 0.055), 0.6)
 vis = HEAD + hz * 0.115 - hy * 0.02
 box("hs_visor", tuple(vis), (0.19, 0.09, 0.105), "headset", rot=tuple(hrot), bevel=0.02)
@@ -667,13 +660,20 @@ coll.objects.link(bpy.data.objects.new("hs_cable", cu2))
 # controllers in his hands
 for bn in ("l", "r"):
     hp = HANDS[bn]
-    cyl("ctrl_" + bn, tuple(hp + up * 0.05), 0.022, 0.12, "headset_dark", rot=(0, 0, yaw))   # W50: held upright overhead
-    bpy.ops.mesh.primitive_torus_add(major_radius=0.045, minor_radius=0.008, location=tuple(hp + up * 0.12 + fwd * 0.02),
+    cyl("ctrl_" + bn, tuple(hp + fwd * 0.03), 0.022, 0.12, "headset_dark", rot=(math.radians(70), 0, yaw))
+    bpy.ops.mesh.primitive_torus_add(major_radius=0.045, minor_radius=0.008, location=tuple(hp + fwd * 0.07 + up * 0.04),
                                      rotation=(math.radians(35), 0, yaw))
     tr = bpy.context.active_object
     tr.name = "ctrl_ring_" + bn
     tr.data.materials.append(M["headset"])
-# where I was: a faint purple glow just in front of the visor -- the city's light, and me in it with him
+# W46: the fireball between his palms -- a hot core, an orange shell, and the light it throws on him and the room
+FB = (HANDS["l"] + HANDS["r"]) * 0.5 + fwd * 0.07 + up * 0.07
+M["fire_core"] = mat_emit("fire_core", (1.0, 0.62, 0.20), 9.0)
+M["fire_shell"] = mat_emit("fire_shell", (1.0, 0.30, 0.04), 5.0)
+sphere("fireball_core", tuple(FB), 0.035, "fire_core")
+sphere("fireball_shell", tuple(FB + up * 0.012), 0.085, "fire_shell", scale=(1, 1, 1.25))
+point_light("fireball_light", tuple(FB), (1.0, 0.42, 0.10), 320, 0.05)
+# where I was: a faint purple glow just in front of the visor, the temple's light leaking past his face
 point_light("temple_glow", tuple(vis + hz * 0.10), (0.58, 0.30, 1.0), 3.5, 0.06)
 # the ceiling fan light over him (it was on that night)
 FAN = Vector((0.55, 1.9, H - 0.18))
@@ -684,11 +684,21 @@ for k in range(4):
         "desk_top", rot=(0, 0, a))
 M["fan_glow"] = mat_emit("fan_glow", (1.0, 0.90, 0.72), 6.0)
 sphere("fan_bulb", tuple(FAN - Vector((0, 0, 0.08))), 0.09, "fan_glow", scale=(1, 1, 0.55))
-point_light("fan_light", tuple(FAN - Vector((0, 0, 0.22))), (1.0, 0.82, 0.58), 95, 0.15)   # W49: the evening light he dressed by (W46 30, W45 140)
+point_light("fan_light", tuple(FAN - Vector((0, 0, 0.22))), (1.0, 0.86, 0.64), 30, 0.15)   # W46: low so the fire is the light (W45 140)
 
-# (W47 removed the person here - nobody home.  W49 he is back.)
+# W47: nobody home.  He packed his bag and rode to the coast for the Ball; the person, the fireball and the fan
+#      light (all built above for W46) come out again.  The block stays so a week with him in it can bring him back.
+for _o in [o for o in bpy.data.objects if o.name not in _pre_person]:
+    bpy.data.objects.remove(_o, do_unlink=True)
 
 # ----------------------------------------------------------------------------- foreground right: office chair with the digital-camo jacket
+CC = Vector((0.66, -0.42, 0))
+crot = math.radians(200)                     # chair faces roughly away-left
+cR = Euler((0, 0, crot)).to_matrix()
+
+
+def C(x, y, z):  # chair-local -> world (chair local -Y = its front)
+    return tuple(CC + cR @ Vector((x, y, z)))
 
 
 box("ochair_seat", C(0, 0, 0.48), (0.5, 0.5, 0.08), "chair", rot=(0, 0, crot))
@@ -732,7 +742,7 @@ def drape_jacket():
     mesh.update()
     for pl in mesh.polygons:
         pl.use_smooth = True
-    mesh.materials.append(M["riding_red"])   # W49: his red riding jacket (W44-47 the digital-camo blouse)
+    mesh.materials.append(M["camo"])
     ob = bpy.data.objects.new("jacket", mesh)
     coll.objects.link(ob)
     so = ob.modifiers.new("thick", "SOLIDIFY")
@@ -741,9 +751,8 @@ def drape_jacket():
     return ob
 
 
-M["riding_red"] = mat_noisy("riding_red", (0.62, 0.07, 0.02), (0.80, 0.16, 0.04), scale=7.0, rough=0.55, spec=0.45)
 drape_jacket()
-metaball("sleeves", "riding_red", [
+metaball("sleeves", "camo", [
     ("cap", C(-0.30, 0.13, 1.06), C(-0.33, 0.06, 0.58), 0.06),
     ("cap", C(0.30, 0.13, 1.06), C(0.31, 0.02, 0.60), 0.06),
     ("ell", C(0.0, 0.05, 0.55), 0.18, (1.3, 0.8, 0.25), (0, 0, crot)),                 # hem slumped on the seat
@@ -751,7 +760,16 @@ metaball("sleeves", "riding_red", [
 
 # lights: W44 = soft yellow AFTERNOON (10-31 ~13:08). The ceiling light is the key now; the bathroom stays a warm accent.
 area_light("warm_fill", (0.45, 2.0, H - 0.45), (0, 0, 0), 1.6, (1.0, 0.66, 0.38), 7.5)
-# W49 = EVENING (12-02 18:42): the fan light overhead is the key (W47 night lamp gone).
+# W51 = NIGHT, the last ones here: the overhead light off, only the small lamp by the bunk left on -- the warm
+#      wash up the back-right corner that I watched all evening (12-14 18:07 → the morning).
+sp = bpy.data.lights.new("lamp", "SPOT")
+sp.energy, sp.color, sp.shadow_soft_size = 200, (1.0, 0.70, 0.42), 0.15
+sp.spot_size, sp.spot_blend = math.radians(120), 1.0
+lamp = bpy.data.objects.new("lamp", sp)
+lamp.location = (0.95, WB - 0.30, 0.78)   # the bunk lamp, low by the head of the bed
+sphere("bunk_bulb", (0.95, WB - 0.24, 0.74), 0.045, "lamp_glow", scale=(1, 1, 1.3))   # the little lamp itself
+coll.objects.link(lamp)
+aim(lamp, (1.10, WB, 1.55))
 # a soft SPOT from inside the bathroom through the door.  (An area light here sat 0.3 m from the black tower
 #  cabinet beside the door and lit it cream -- found by soloing every light.)
 sd = bpy.data.lights.new("door_spill", "SPOT")
