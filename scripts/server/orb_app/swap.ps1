@@ -80,4 +80,8 @@ if (-not $ok) {   # the fallback that worked every time 12-16: kill all, pause, 
   IrisWebviews | % { Stop-Process -Id $_.ProcessId -Force -EA SilentlyContinue }; Start-Sleep 2
   Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) | Out-Null
   Start-Sleep 20; Log "health after clean relaunch: sink 8775 listening = $(Healthy)"
+  # place it only NOW (after the page loaded) — monitor 2, behind his windows, never activated
+  $np = Get-Process iris-control -EA SilentlyContinue | select -First 1
+  if ($np) { $h = [U]::Find([uint32]$np.Id, "Iris"); [void][U]::ShowWindow($h, 9); [void][U]::SetWindowPos($h, $HWND_BOTTOM, 1920, 1, 1920, 1040, $SWP_NOACTIVATE)
+    $r = New-Object U+R; [void][U]::GetWindowRect($h, [ref]$r); Log "placed after relaunch: rect=$($r.L),$($r.T),$($r.Rr),$($r.B)" }
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as d3 from "d3";
 import ForceGraph3D from "3d-force-graph";
+import { REGIONS, regionOf, nodeColorFor, brainForce, brainShell } from "./brainRegions";
 import { API_BASE, ApiLogEntry, authHeaders, getJson, getText, postJson, registerApiLogger, withToken } from "./api";
 import { JsonBlock, Kv, Section } from "./components/Ui";
 import LiveWords from "./components/LiveWords";
@@ -1855,16 +1856,6 @@ export default function App() {
     if (!brainGraph3DContainerRef.current) return;
     if (brainGraph3DInstanceRef.current) return;  // already initialized
 
-    const colors: Record<string, string> = {
-      person: "#ed64a6",
-      memory: "#9f7aea",
-      topic: "#4299e1",
-      emotion: "#f5c518",
-      curiosity: "#00d4d4",
-      self: "#68d391",
-      opinion: "#ecc94b",
-      event: "#ff6b00",
-    };
 
     try {
       // 3d-force-graph's typings declare the constructor result as non-callable
@@ -1885,32 +1876,14 @@ export default function App() {
           const w = Number(node.weight || 0).toFixed(2);
           if (node._tier === 0) return `Iris — center of mind`;
           if (node._tier === 1) return `Identity anchor: ${lbl}`;
-          return `${t}: ${lbl} (w=${w})`;
+          return `${t}: ${lbl} (w=${w}) · ${REGIONS.find((r) => r.id === regionOf(node))?.label ?? ""}`;
         })
-        .nodeColor((node: any) => {
-          // Iris-centric color scheme — see AVA_BRAIN_TIER_COLORS.
-          const tier = classifyAvaBrainTier(node);
-          if (tier === 0) return AVA_BRAIN_TIER_COLORS[0];   // ava self — violet
-          if (tier === 1) return AVA_BRAIN_TIER_COLORS[1];   // anchors — gold
-          if (tier === 2) {
-            // people — blue intensity scaled by trust
-            const trust = trustScoreOf(node);
-            // map trust 0..1 to lightness range — high trust = bright blue
-            const v = Math.round(80 + 175 * trust);
-            return `rgb(${Math.round(v * 0.4)}, ${Math.round(v * 0.7)}, ${v})`;
-          }
-          if (tier === 3) return AVA_BRAIN_TIER_COLORS[3];   // active — pink
-          if (tier === 4) {
-            // memories fade with age
-            const recency = ageDecayOf(node);
-            const v = Math.round(80 + 120 * recency);
-            return `rgb(${Math.round(v * 0.5)}, ${v}, ${Math.round(v * 0.6)})`;
-          }
-          return AVA_BRAIN_TIER_COLORS[5];
-        })
+        // 12-16: coloured by brain lobe (brainRegions.ts), brighter when fresh.
+        .nodeColor((node: any) => nodeColorFor(node, ageDecayOf(node)))
         .nodeVal((node: any) => {
           if (node._tier === 0) return 24;            // self — biggest
           if (node._tier === 1) return 9;             // anchors — large
+          if (regionOf(node) === "cortex") return 0.35;  // 12-16: loose topic words = a faint surface dusting, not the show
           // Liveness drives size: recently-used memories swell, untouched
           // ones shrink to small-but-present (never hidden — Zeke 2026-07-08).
           const live = ageDecayOf(node);              // 1 fresh → 0 ancient
@@ -1926,41 +1899,17 @@ export default function App() {
         });
       brainGraph3DInstanceRef.current = fg;
       (window as unknown as { __irisBrainGraph?: unknown }).__irisBrainGraph = fg;   // the guide spins/zooms it on the tour
-      // Apply Iris-centric radial force layout. 3d-force-graph exposes a
-      // d3Force(name, force) hook; we add a custom radial pull that
-      // targets each node's tier-specific ring radius. Strength scales
-      // with how well-classified the node is — anchors (tier 1) get a
-      // strong pull, generic memories (tier 4) get a softer pull so
-      // they have room to cluster naturally.
+      // 12-16: brain-shaped layout — every node pulled toward a stable point in its lobe (brainRegions.ts),
+      // links weakened so cross-lobe links don't drag the lobes together; a faint shell outlines the brain.
       try {
-        const tierStrength = [0, 0.6, 0.35, 0.25, 0.15, 0.1];
-        // d3-force-3d's forceRadial; 3d-force-graph re-exports under d3.
-        // Custom force lambda that nudges each node toward its target ring.
-        fg.d3Force("avaRadial", (alpha: number) => {
-          // The graph exposes the live nodes via fg.graphData().nodes.
-          const data = fg.graphData();
-          const nodes = data?.nodes || [];
-          for (const n of nodes) {
-            const tier = classifyAvaBrainTier(n);
-            if (tier === 0) continue; // pinned at origin via fx/fy/fz
-            const target = AVA_BRAIN_TIER_RADII[tier] ?? AVA_BRAIN_TIER_RADII[5];
-            // For people (tier 2), pull closer if trust is high.
-            let r = target;
-            if (tier === 2) r = AVA_BRAIN_TIER_RADII[1] + (1 - trustScoreOf(n)) *
-                                (AVA_BRAIN_TIER_RADII[2] - AVA_BRAIN_TIER_RADII[1] + 80);
-            else if (tier === 4) r = AVA_BRAIN_TIER_RADII[3] + (1 - ageDecayOf(n)) *
-                                (AVA_BRAIN_TIER_RADII[4] - AVA_BRAIN_TIER_RADII[3] + 80);
-            const x = Number(n.x || 0), y = Number(n.y || 0), z = Number(n.z || 0);
-            const cur = Math.sqrt(x * x + y * y + z * z) || 1;
-            const k = (tierStrength[tier] || 0.1) * alpha;
-            const factor = (r - cur) * k / cur;
-            n.vx = (n.vx || 0) + x * factor;
-            n.vy = (n.vy || 0) + y * factor;
-            n.vz = (n.vz || 0) + z * factor;
-          }
-        });
+        fg.d3Force("avaRadial", brainForce(() => fg.graphData()?.nodes || []));
+        fg.d3Force("link")?.strength?.(0.015);
+        fg.d3Force("charge")?.strength?.(-6);
+        fg.d3Force("center", null);
+        fg.scene().add(brainShell());
+        fg.cameraPosition({ x: 0, y: 60, z: 950 }, { x: 0, y: 0, z: 0 }, 0);
       } catch (fErr) {
-        console.warn("[brain-3d] radial force setup failed", fErr);
+        console.warn("[brain-3d] brain layout setup failed", fErr);
       }
       // After mount, wait a frame and re-apply size — the container may have
       // been zero-sized when init ran (flex/grid layout settling), in which
@@ -2085,7 +2034,7 @@ export default function App() {
       });
       const avaSelfNode: any = {
         id: "ava-self",
-        label: "AVA",
+        label: "IRIS",
         type: "ava-self",
         weight: 1.0,
         _tier: 0,
@@ -2138,17 +2087,7 @@ export default function App() {
     const fg = brainGraph3DInstanceRef.current;
     if (!fg) return;
     try {
-      fg.nodeColor((node: any) => {
-        const t = String(node.type || "");
-        const baseColors: Record<string, string> = {
-          person: "#ed64a6", memory: "#9f7aea", topic: "#4299e1",
-          emotion: "#f5c518", curiosity: "#00d4d4", self: "#68d391",
-          opinion: "#ecc94b", event: "#ff6b00",
-        };
-        const isActive = activeBrainIdSet.has(String(node.id));
-        if (isActive) return "#ffffff";
-        return node.color || baseColors[t] || "#888888";
-      });
+      fg.nodeColor((node: any) => (activeBrainIdSet.has(String(node.id)) ? "#ffffff" : nodeColorFor(node, ageDecayOf(node))));
     } catch { /* ignore */ }
   }, [activeBrainIdSet]);
 
@@ -2835,12 +2774,12 @@ export default function App() {
                     }}
                   />
                   <div className="brain-legend">
-                    <h4>NODE TYPES</h4>
-                    {BRAIN_NODE_TYPES.map((entry) => (
-                      <div key={entry.type} className="brain-legend-row">
-                        <span className="brain-legend-dot" style={{ backgroundColor: entry.color, color: entry.color }} />
-                        <span className="brain-legend-type">{entry.type}</span>
-                        <span className="brain-legend-desc">{entry.description}</span>
+                    <h4>BRAIN REGIONS</h4>
+                    {REGIONS.map((r) => (
+                      <div key={r.id} className="brain-legend-row" title={r.what}>
+                        <span className="brain-legend-dot" style={{ backgroundColor: r.color, color: r.color }} />
+                        <span className="brain-legend-type">{r.label} · {brainGraph.nodes.filter((n) => regionOf(n) === r.id).length}</span>
+                        <span className="brain-legend-desc">{r.what}</span>
                       </div>
                     ))}
                   </div>
