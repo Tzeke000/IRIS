@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as d3 from "d3";
 import ForceGraph3D from "3d-force-graph";
-import { REGIONS, regionOf, nodeColorFor, brainForce, brainShell } from "./brainRegions";
+import { REGIONS, regionOf, nodeColorFor, brainForce, brainCore, systemGraph } from "./brainRegions";
 import { API_BASE, ApiLogEntry, authHeaders, getJson, getText, postJson, registerApiLogger, withToken } from "./api";
 import { JsonBlock, Kv, Section } from "./components/Ui";
 import LiveWords from "./components/LiveWords";
@@ -428,6 +428,12 @@ export default function App() {
   const brainGraph3DContainerRef = useRef<HTMLDivElement | null>(null);
   const brainGraph3DInstanceRef = useRef<any>(null);
   const [brainGraphSyncing, setBrainGraphSyncing] = useState<boolean>(false);
+  // 12-16 brain v2: my live tool registry becomes the motor strip (fetched once when the Brain tab opens).
+  const [brainTools, setBrainTools] = useState<{ name: string; description?: string }[]>([]);
+  useEffect(() => {
+    if (tab !== "brain" || brainTools.length) return;
+    getJson<{ tools?: { name: string; description?: string }[] }>("/api/v1/tools").then((d) => setBrainTools(d.tools ?? [])).catch(() => {});
+  }, [tab, brainTools.length]);
   // Legacy 2D refs kept for typing — unused now but referenced in stale effects.
   const brainSvgRef = useRef<SVGSVGElement | null>(null);
   const brainZoomTransformRef = useRef(d3.zoomIdentity);
@@ -1876,6 +1882,8 @@ export default function App() {
           const w = Number(node.weight || 0).toFixed(2);
           if (node._tier === 0) return `Iris — center of mind`;
           if (node._tier === 1) return `Identity anchor: ${lbl}`;
+          if (t === "tool") return `tool: ${lbl} — ${String(node.notes || "").slice(0, 140)}`;
+          if (t === "sense" || t === "core") return lbl;
           return `${t}: ${lbl} (w=${w}) · ${REGIONS.find((r) => r.id === regionOf(node))?.label ?? ""}`;
         })
         // 12-16: coloured by brain lobe (brainRegions.ts), brighter when fresh.
@@ -1883,15 +1891,16 @@ export default function App() {
         .nodeVal((node: any) => {
           if (node._tier === 0) return 24;            // self — biggest
           if (node._tier === 1) return 9;             // anchors — large
+          if (node._val) return node._val;            // 12-16 v2: core / senses / body / tools set their own size
           if (regionOf(node) === "cortex") return 0.35;  // 12-16: loose topic words = a faint surface dusting, not the show
           // Liveness drives size: recently-used memories swell, untouched
           // ones shrink to small-but-present (never hidden — Zeke 2026-07-08).
           const live = ageDecayOf(node);              // 1 fresh → 0 ancient
           return 0.5 + Number(node.weight || 0) * 2 + live * 5;
         })
-        .linkColor(() => "rgba(255,255,255,0.18)")
-        .linkWidth(0.5)
-        .linkDirectionalParticles(1)
+        .linkColor((l: any) => (l._core ? "rgba(127,233,255,0.9)" : "rgba(255,255,255,0.18)"))
+        .linkWidth((l: any) => (l._core ? 1.6 : 0.5))
+        .linkDirectionalParticles((l: any) => (l._core ? 4 : 1))
         .linkDirectionalParticleSpeed(0.005)
         .linkOpacity(0.4)
         .onNodeClick((node: any) => {
@@ -1906,8 +1915,8 @@ export default function App() {
         fg.d3Force("link")?.strength?.(0.015);
         fg.d3Force("charge")?.strength?.(-6);
         fg.d3Force("center", null);
-        fg.scene().add(brainShell());
-        fg.cameraPosition({ x: 0, y: 60, z: 950 }, { x: 0, y: 0, z: 0 }, 0);
+        fg.scene().add(brainCore());
+        fg.cameraPosition({ x: 0, y: -90, z: 1150 }, { x: 0, y: -90, z: 0 }, 0);   // whole brain + spine + body in view
       } catch (fErr) {
         console.warn("[brain-3d] brain layout setup failed", fErr);
       }
@@ -2051,10 +2060,11 @@ export default function App() {
         { id: "user-anchor", label: "USER", type: "identity_anchor", weight: 0.95, _tier: 1,
           fx: -anchorRadius / 2, fy: -anchorRadius * Math.sqrt(3) / 2, fz: 0 },
       ];
-      const finalNodes = [avaSelfNode, ...identityAnchors, ...enrichedNodes];
+      const sys = systemGraph(brainTools, avaSelfNode.id);   // 12-16 v2: spine, senses, Vector, tools
+      const finalNodes = [avaSelfNode, ...identityAnchors, ...enrichedNodes, ...sys.nodes];
       fg.graphData({
         nodes: finalNodes,
-        links: topEdges.map((e) => ({ ...e })),
+        links: [...topEdges.map((e) => ({ ...e })), ...sys.links],
       });
     } catch (e) {
       console.error("[brain-3d] graphData failed", e);
@@ -2062,7 +2072,7 @@ export default function App() {
       // Quick clear — the sync indicator only flashes briefly.
       window.setTimeout(() => setBrainGraphSyncing(false), 250);
     }
-  }, [brainGraph, tab]);
+  }, [brainGraph, tab, brainTools]);
 
   // Pause/resume the force simulation based on tab focus. 3d-force-graph
   // runs the physics every frame even when the canvas isn't visible —
@@ -2766,7 +2776,7 @@ export default function App() {
                         // 800 distance is the d3-force-3d default camera
                         // distance after init; use it as our "reset zoom".
                         if (typeof fg.cameraPosition === "function") {
-                          fg.cameraPosition({ x: 0, y: 0, z: 800 }, { x: 0, y: 0, z: 0 }, 600);
+                          fg.cameraPosition({ x: 0, y: -90, z: 1150 }, { x: 0, y: -90, z: 0 }, 600);
                         }
                       } catch (re) {
                         console.warn("[brain-3d] middle-click recenter failed", re);
@@ -2778,7 +2788,7 @@ export default function App() {
                     {REGIONS.map((r) => (
                       <div key={r.id} className="brain-legend-row" title={r.what}>
                         <span className="brain-legend-dot" style={{ backgroundColor: r.color, color: r.color }} />
-                        <span className="brain-legend-type">{r.label} · {brainGraph.nodes.filter((n) => regionOf(n) === r.id).length}</span>
+                        <span className="brain-legend-type">{r.label}{r.id === "core" ? "" : ` · ${r.id === "tools" ? brainTools.length : brainGraph.nodes.filter((n) => regionOf(n) === r.id).length}`}</span>
                         <span className="brain-legend-desc">{r.what}</span>
                       </div>
                     ))}

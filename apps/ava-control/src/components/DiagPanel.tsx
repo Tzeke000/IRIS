@@ -35,6 +35,7 @@ export function DiagPanel({ reach }: { reach: Reach | null }) {
   const [d, setD] = useState<Diag | null>(null);
   const [err, setErr] = useState("");
   const [log, setLog] = useState<{ name: string; text: string } | null>(null);
+  const [note, setNote] = useState("");
   const load = async (fresh = false) => {
     if (!DIAG) { setErr("no server address in this build"); return; }
     try {
@@ -44,7 +45,7 @@ export function DiagPanel({ reach }: { reach: Reach | null }) {
   };
   useEffect(() => { void load(); const iv = setInterval(() => void load(), 15000); return () => clearInterval(iv); }, []);
   const openLog = async (name: string, label: string) => {
-    setLog({ name: label, text: "loading…" });
+    setLog({ name: label, text: "loading…" }); setNote("");
     try { setLog({ name: label, text: await (await fetch(`${DIAG}/log?name=${name}`, { signal: AbortSignal.timeout(45000) })).text() }); }
     catch (e) { setLog({ name: label, text: `couldn't fetch: ${e}` }); }
   };
@@ -69,10 +70,17 @@ export function DiagPanel({ reach }: { reach: Reach | null }) {
         {LOGS.map(([k, l]) => <button key={k} type="button" className="btn" onClick={() => void openLog(k, l)}>{l}</button>)}
       </div>
       {log && (
-        <div className="diag-log" onClick={() => setLog(null)}
+        <div className="diag-log"
           style={{ position: "fixed", inset: "8% 10%", zIndex: 50, background: "#0b1020ee", border: "1px solid #345", borderRadius: 8, padding: 12, overflow: "auto" }}>
-          <div className="sb-corner-h">{log.name} log (click to close)</div>
-          <pre style={{ fontSize: "0.72rem", whiteSpace: "pre-wrap", margin: 0 }}>{log.text}</pre>
+          {/* 12-16 (Zeke): copy it / open it in its own window to hand to another AI */}
+          <div className="sb-row" style={{ gap: 6, marginBottom: 6 }}>
+            <span className="sb-corner-h" style={{ flex: 1 }}>{log.name} log</span>
+            <button type="button" className="btn" onClick={() => void navigator.clipboard.writeText(log.text).then(() => setNote("copied"), (e) => setNote(String(e)))}>Copy</button>
+            <button type="button" className="btn" onClick={() => void invoke<string>("open_text", { name: `iris_${log.name.replace(/\W+/g, "_")}_log`, text: log.text }).then(() => setNote("opened in Notepad"), (e) => setNote(String(e)))}>Open in window</button>
+            <button type="button" className="btn" onClick={() => setLog(null)}>Close</button>
+          </div>
+          {note && <div className="sb-msg">{note}</div>}
+          <pre style={{ fontSize: "0.72rem", whiteSpace: "pre-wrap", margin: 0, userSelect: "text" }}>{log.text}</pre>
         </div>
       )}
     </>

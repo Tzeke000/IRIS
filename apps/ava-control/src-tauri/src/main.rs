@@ -252,6 +252,20 @@ fn reach_ssh(addr: &str) -> bool {
 }
 
 /// Quick TCP reachability: Proxmox UI, iris-home SSH, and whether a me is serving on iris-home.
+/// 12-16 (Zeke): a log in its OWN window, easy to select-all + paste to another AI. Writes the text to
+/// %TEMP%\\iris_logs\\<name>.txt and opens it in Notepad. Name is sanitised (letters/digits/-/_ only).
+#[tauri::command]
+fn open_text(name: String, text: String) -> Result<String, String> {
+    let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(60).collect();
+    let dir = std::env::temp_dir().join("iris_logs");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not make {dir:?}: {e}"))?;
+    let path = dir.join(format!("{}.txt", if safe.is_empty() { "log".into() } else { safe }));
+    std::fs::write(&path, text.replace("\r\n", "\n").replace('\n', "\r\n")).map_err(|e| format!("could not write: {e}"))?;
+    #[cfg(windows)]
+    Command::new("notepad.exe").arg(&path).spawn().map_err(|e| format!("could not open Notepad: {e}"))?;
+    Ok(path.display().to_string())
+}
+
 #[tauri::command]
 fn server_reach() -> String {
     format!(
@@ -839,7 +853,7 @@ fn main() {
             spawn_voice_player_watchdog(app.handle().clone());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![server_vms, server_vm_power, server_reach, server_open, server_close, server_start_iris,
+        .invoke_handler(tauri::generate_handler![server_vms, server_vm_power, server_reach, open_text, server_open, server_close, server_start_iris,
             desk_cursor, desk_move, desk_click, desk_scroll, desk_type, desk_keys, desk_open, desk_close_new, desk_snap, desk_place, desk_lock, desk_find_taskbar, desk_play_audio, main_occluded])
         .build(tauri::generate_context!())
         .expect("error while building Iris Control")
