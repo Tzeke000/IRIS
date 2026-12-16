@@ -20,13 +20,14 @@ iptables -A IRIS_ORB -s $LAN -j ACCEPT
 iptables -A IRIS_ORB -s $TS -j ACCEPT
 $ZLINE
 iptables -A IRIS_ORB -j DROP
-iptables -C INPUT -p tcp --dport 5876 -j IRIS_ORB 2>/dev/null || iptables -I INPUT -p tcp --dport 5876 -j IRIS_ORB
+for P in 5876 5880; do iptables -C INPUT -p tcp --dport \$P -j IRIS_ORB 2>/dev/null || iptables -I INPUT -p tcp --dport \$P -j IRIS_ORB; done
+# 5880 = iris_diag (12-16: the app's "why is Iris silent?" panel) — same allow-list.
 # 2026-10-30 (code review): IPv6 too. The app binds IPv4 only today, but a future [::] bind must not
 # silently open it - v6 gets localhost only (the tower/Zorin reach it over IPv4 LAN/Tailscale).
 ip6tables -N IRIS_ORB6 2>/dev/null || ip6tables -F IRIS_ORB6
 ip6tables -A IRIS_ORB6 -s ::1 -j ACCEPT
 ip6tables -A IRIS_ORB6 -j DROP
-ip6tables -C INPUT -p tcp --dport 5876 -j IRIS_ORB6 2>/dev/null || ip6tables -I INPUT -p tcp --dport 5876 -j IRIS_ORB6
+for P in 5876 5880; do ip6tables -C INPUT -p tcp --dport \$P -j IRIS_ORB6 2>/dev/null || ip6tables -I INPUT -p tcp --dport \$P -j IRIS_ORB6; done
 RULES_EOF
 sudo chmod 700 "$RULES"
 sudo tee /etc/systemd/system/iris-orb-firewall.service >/dev/null <<'UNIT_EOF'

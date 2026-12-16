@@ -255,10 +255,13 @@ fn reach_ssh(addr: &str) -> bool {
 #[tauri::command]
 fn server_reach() -> String {
     format!(
-        "{{\"proxmox\":{},\"iris_home_ssh\":{},\"iris_home_runtime\":{}}}",
+        "{{\"proxmox\":{},\"iris_home_ssh\":{},\"iris_home_runtime\":{},\"pc_internet\":{},\"diag\":{}}}",
         reach(&format!("{}:8006", pve_host())),
         reach_ssh(&format!("{}:22", private("iris_home_host"))),
-        reach(&format!("{}:5876", private("iris_home_host")))
+        reach(&format!("{}:5876", private("iris_home_host"))),
+        // 12-16 "why is Iris silent?": does THIS PC have internet, and is the server's diag service (:5880) up?
+        reach("1.1.1.1:443") || reach("8.8.8.8:443"),
+        reach(&format!("{}:5880", private("iris_home_host")))
     )
 }
 

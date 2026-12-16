@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getJson, readBackend } from "../api";
+import { DiagPanel } from "./DiagPanel";
 
 export type Link = { label: string; ok: boolean | null; detail: string; checked_ts: number | null; age_s?: number; every_s: number };
 export type Board = {
@@ -23,12 +24,13 @@ export type Board = {
   host_cpus_error?: string | null;
   ram: { used_gb: number; total_gb: number; percent: number } | null;
   gpu: { name: string; util_pct: number; mem_used_mb: number; mem_total_mb: number; temp_c: number }[] | null;
-  disk: { path: string; used_gb: number; total_gb: number; percent: number; read_mb_s: number | null; write_mb_s: number | null } | null;
+  disk: { path: string; used_gb: number; total_gb: number; percent: number; read_mb_s: number | null; write_mb_s: number | null;
+    all?: { path: string; used_gb: number; total_gb: number; percent: number }[] } | null;
   net: { iface: string | null; rx_mbps: number | null; tx_mbps: number | null } | null;
   camera_fps: number | null;
   links: Record<string, Link>;
 };
-type Reach = { proxmox: boolean; iris_home_ssh: boolean; iris_home_runtime: boolean };
+type Reach = { proxmox: boolean; iris_home_ssh: boolean; iris_home_runtime: boolean; pc_internet?: boolean; diag?: boolean };
 
 const STALE_S = 10; // board older than this (wall clock) = not live
 
@@ -107,13 +109,17 @@ export function StatusTopBar({ sb, mood, moodSub, moodColor }: {
         : [<Chip key="sockna" k="Server CPUs" v="—" dim title={b?.host_cpus_error ?? "no reading from the Proxmox host"} />])
       : []),
   ];
+  // 12-16: every drive (older runtimes only send `disk` = the system drive).
+  const disks = b?.disk ? (b.disk.all?.length ? b.disk.all : [b.disk]) : [];
+  const tb = (gb: number) => (gb >= 1000 ? `${fmt(gb / 1024, 1)} TB` : `${fmt(gb, 0)} GB`);
   const right = [
     <Chip key="ram" k="RAM" v={b?.ram ? `${fmt(b.ram.used_gb, 1)}/${fmt(b.ram.total_gb, 0)} GB` : "—"} dim={dim} title={why} />,
     <Chip key="gpu" k="GPU" v={g ? `${fmt(g.util_pct, 0, "%")} busy` : "—"}
       sub={g ? `VRAM ${fmt(g.mem_used_mb / 1024, 1)}/${fmt(g.mem_total_mb / 1024, 0)} GB · ${fmt(g.temp_c, 0, "°C")}` : undefined}
       dim={dim} title={why ?? g?.name} />,
-    <Chip key="ssd" k="SSD" v={b?.disk ? `${fmt(b.disk.used_gb, 0)}/${fmt(b.disk.total_gb, 0)} GB` : "—"}
-      sub={b?.disk ? `R ${rate(b.disk.read_mb_s)} · W ${rate(b.disk.write_mb_s)} MB/s` : undefined} dim={dim} title={why} />,
+    <Chip key="ssd" k="Storage" v={disks.length ? `${tb(disks.reduce((a, d) => a + d.used_gb, 0))}/${tb(disks.reduce((a, d) => a + d.total_gb, 0))}` : "—"}
+      sub={b?.disk ? `${disks.length} drive${disks.length === 1 ? "" : "s"} · R ${rate(b.disk.read_mb_s)} · W ${rate(b.disk.write_mb_s)} MB/s` : undefined}
+      dim={dim} title={why ?? disks.map((d) => `${d.path}: ${fmt(d.used_gb, 0)}/${fmt(d.total_gb, 0)} GB (${fmt(d.percent, 0, "%")})`).join("\n")} />,
     <Chip key="net" k="Network" v={b?.net ? `↓${rate(b.net.rx_mbps)} ↑${rate(b.net.tx_mbps)}` : "—"} sub={b?.net ? `Mb/s · ${b.net.iface ?? "?"}` : undefined} dim={dim} title={why} />,
   ];
   return (
@@ -169,6 +175,7 @@ export function StatusCorner({ sb }: { sb: ReturnType<typeof useStatusBoard> }) 
             ? <span className="sb-why"> · {l.detail.slice(0, 60)}</span> : null}
         </div>
       ))}
+      <DiagPanel reach={reach} />
       <button type="button" className="btn primary sb-console" onClick={() => void openConsole()}>Open my console</button>
       {msg && <div className="sb-msg">{msg}</div>}
     </div>

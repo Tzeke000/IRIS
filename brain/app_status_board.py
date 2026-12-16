@@ -181,6 +181,14 @@ def _sampler() -> None:
                 disk["read_mb_s"] = round((cur.read_bytes - prev_io.read_bytes) / dt / 2**20, 2)
                 disk["write_mb_s"] = round((cur.write_bytes - prev_io.write_bytes) / dt / 2**20, 2)
             prev_io = cur
+            # 12-16 (Zeke: "says 484 total" — / only): every real data drive too, so the chip can show the whole box.
+            disks = []
+            for part in psutil.disk_partitions(all=False):
+                if _IS_WIN or part.mountpoint == "/" or part.mountpoint.startswith("/data"):
+                    u = psutil.disk_usage(part.mountpoint)
+                    disks.append({"path": part.mountpoint, "used_gb": round(u.used / 2**30, 1),
+                                  "total_gb": round(u.total / 2**30, 1), "percent": u.percent})
+            disk["all"] = disks
             s["disk"] = disk
         except Exception:
             s["disk"] = None
