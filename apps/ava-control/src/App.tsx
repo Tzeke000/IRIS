@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as d3 from "d3";
 import ForceGraph3D from "3d-force-graph";
-import { REGIONS, regionOf, nodeColorFor, brainForce, brainCore, systemGraph } from "./brainRegions";
+import { REGIONS, regionOf, nodeColorFor, brainForce, brainCore, systemGraph, isJunkTopic } from "./brainRegions";
 import { API_BASE, ApiLogEntry, authHeaders, getJson, getText, postJson, registerApiLogger, withToken } from "./api";
 import { JsonBlock, Kv, Section } from "./components/Ui";
 import LiveWords from "./components/LiveWords";
@@ -1976,7 +1976,7 @@ export default function App() {
     if (tab !== "brain") return;  // skip when tab not focused
     setBrainGraphSyncing(true);
     try {
-      const rawNodes = brainGraph.nodes || [];
+      const rawNodes = (brainGraph.nodes || []).filter((n) => !isJunkTopic(n));   // 12-16: grammar-word topics hidden
       const rawEdges = brainGraph.edges || [];
       // Type-aware LIVENESS cap (2026-07-08): a flat top-N-by-weight cull let
       // the memory-note flood push RARE types (people! curiosities! events!)
@@ -2788,7 +2788,7 @@ export default function App() {
                     {REGIONS.map((r) => (
                       <div key={r.id} className="brain-legend-row" title={r.what}>
                         <span className="brain-legend-dot" style={{ backgroundColor: r.color, color: r.color }} />
-                        <span className="brain-legend-type">{r.label}{r.id === "core" ? "" : ` · ${r.id === "tools" ? brainTools.length : brainGraph.nodes.filter((n) => regionOf(n) === r.id).length}`}</span>
+                        <span className="brain-legend-type">{r.label}{r.id === "core" ? "" : ` · ${r.id === "tools" ? brainTools.length : brainGraph.nodes.filter((n) => !isJunkTopic(n) && regionOf(n) === r.id).length}`}</span>
                         <span className="brain-legend-desc">{r.what}</span>
                       </div>
                     ))}

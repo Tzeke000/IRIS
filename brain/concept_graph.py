@@ -656,8 +656,15 @@ def _extract_keywords(text: str, max_items: int = 4) -> list[str]:
         "the", "and", "that", "this", "with", "from", "have", "your", "about", "what", "when", "where", "which", "them",
         "they", "were", "been", "into", "there", "their", "would", "could", "should", "just", "like", "more", "very",
         "really", "than", "then", "over", "under", "also", "only", "dont", "cant", "im", "youre", "ava", "zeke", "max",
+        # 12-16 (Zeke: tidy the brain view): grammar words were becoming topic nodes ("has" ×778, "couldn't", "json").
+        "has", "had", "was", "are", "but", "not", "for", "you", "his", "her", "she", "him", "its", "our", "who", "how",
+        "why", "did", "does", "can", "will", "may", "might", "much", "many", "each", "both", "same", "other", "here",
+        "being", "made", "make", "still", "back", "after", "before", "while", "because", "some", "any", "all", "one",
+        "now", "out", "off", "got", "get", "went", "said", "says", "iris", "again", "through", "between", "fact", "log",
+        "json", "state", "file", "line", "time", "today", "yesterday", "tonight", "morning", "night", "minute", "minutes",
     }
-    counts = Counter([w for w in words if w not in stop and len(w) >= 3])
+    # contractions ("couldn't", "it's") are never topics; 4+ letters keeps out the rest of the filler
+    counts = Counter([w for w in words if w not in stop and len(w) >= 4 and "'" not in w])
     return [w for w, _ in counts.most_common(max(1, int(max_items or 4)))]
 
 

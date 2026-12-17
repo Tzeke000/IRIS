@@ -161,3 +161,16 @@ export function nodeColorFor(node: any, recency: number): string {
   const c = new THREE.Color(regionColor(node));
   return "#" + c.multiplyScalar(0.45 + 0.55 * Math.max(0, Math.min(1, recency))).getHexString();
 }
+
+// 12-16 (Zeke: tidy the brain view): the old keyword extractor turned grammar words into topic nodes ("has" ×778,
+// "couldn't", "json"). The extractor is fixed (brain/concept_graph.py _extract_keywords); this hides the ones already made.
+const JUNK = new Set(("has had was are but not for you his her she him its our who how why did does can will may might much " +
+  "many each both same other here being made make still back after before while because some any all one now out off got " +
+  "get went said says iris again through between fact log json state file line time today yesterday tonight morning night " +
+  "minute minutes the and that this with from have your about what when where which them they were been into there their " +
+  "would could should just like more very really than then over under also only dont cant youre").split(" "));
+export const isJunkTopic = (n: any) => {
+  if (String(n?.type) !== "topic") return false;
+  const l = String(n?.label ?? "").toLowerCase();
+  return l.length < 4 || l.includes("'") || JUNK.has(l);
+};

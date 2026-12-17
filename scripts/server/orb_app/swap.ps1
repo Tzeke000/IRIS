@@ -59,6 +59,12 @@ Log "launched pid $($p.Id)"
 $h=[IntPtr]::Zero; $sw=[Diagnostics.Stopwatch]::StartNew()
 while ($sw.ElapsedMilliseconds -lt 15000) { $h=[U]::Find([uint32]$p.Id,"Iris"); if ($h -ne [IntPtr]::Zero -and [U]::IsWindowVisible($h)) { break }; Start-Sleep -Milliseconds 5 }
 Log "main window $h visible after $($sw.ElapsedMilliseconds) ms; foreground=$(FgName)"
+# 12-17 TEST of the white-start hypothesis: moving/maximising the window while WebView2 is still initialising left it
+# blank 4/4 times; the fallback (place only after the page loaded) always worked. So: wait for the app to be HEALTHY
+# (voice sink up = the app finished starting) BEFORE touching the window.
+$sw1 = [Diagnostics.Stopwatch]::StartNew()
+while ($sw1.ElapsedMilliseconds -lt 30000 -and -not (Test-NetConnection 127.0.0.1 -Port 8775 -InformationLevel Quiet -WarningAction SilentlyContinue)) { Start-Sleep -Milliseconds 500 }
+Log "healthy-before-placing wait: $($sw1.ElapsedMilliseconds) ms"
 # back where it was: monitor 2 work area, maximized, BEHIND the window that covered it, never activated
 [void][U]::SetWindowPos($h, $HWND_BOTTOM, 1920, 1, 1920, 1040, $SWP_NOACTIVATE)
 if ($zoom) { [void][U]::ShowWindow($h, 3) }      # SW_MAXIMIZE (maximizes on the monitor it's on now)
