@@ -399,8 +399,8 @@ def test_shared_room_stranger_turns_privacy_on_no_study_no_dm(monkeypatch, tmp_p
     from brain import unknown_capture as uc
     monkeypatch.setattr(uc, "STRANGER_DM", True)
     monkeypatch.setattr(uc, "zeke_in_vr", lambda *a, **k: None)
-    monkeypatch.setattr(uc, "_STATE_DIR", tmp_path)
-    (tmp_path / "shared_room.json").write_text("{}")
+    st = uc._STATE_DIR                                   # the isolated dir from the autouse fixture
+    (st / "shared_room.json").write_text("{}")
     g = {"_face_results": [face("unknown", size=110)]}
     w = uc.UnknownCaptureWatcher(g)
     w.__dict__["_stranger_gate"] = gate()
@@ -409,5 +409,16 @@ def test_shared_room_stranger_turns_privacy_on_no_study_no_dm(monkeypatch, tmp_p
                                 dm_fn=lambda t: dms.append(t) or {"ok": True}, sharp_fn=lambda bb: 99.0)
                for i in range(6)]
     assert handled.count(True) == 1 and calls == [] and dms == []
-    assert '"on": true' in (tmp_path / "privacy_mode.json").read_text()
-    assert (tmp_path / "voice_deliberately_off.json").exists()
+    assert '"on": true' in (st / "privacy_mode.json").read_text()
+    assert (st / "voice_deliberately_off.json").exists()
+
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _isolated_state(monkeypatch, tmp_path):
+    # the watcher reads state/shared_room.json — tests must never see the REAL room's flags (12-19)
+    from brain import unknown_capture as uc
+    monkeypatch.setattr(uc, "_STATE_DIR", tmp_path / "state_iso")
+    (tmp_path / "state_iso").mkdir()
