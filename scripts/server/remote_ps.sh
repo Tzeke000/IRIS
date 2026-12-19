@@ -8,7 +8,10 @@
 set -e
 host=$1; src=$2; shift 2 || { echo "usage: remote_ps.sh tower|win101 FILE.ps1|- [args]"; exit 1; }
 tmp=$(mktemp /tmp/rps_XXXX.ps1)
-if [ "$src" = "-" ]; then cat > "$tmp"; else cp "$src" "$tmp"; fi
+# UTF-8 BOM first: Windows PowerShell 5 reads a BOM-less file as cp1252, where an em-dash's last byte (0x94) is a
+# curly QUOTE ⇒ "Missing closing '}'" parse errors (12-19 C: cleanup). The BOM makes it read UTF-8 — any script, any char.
+printf '\xef\xbb\xbf' > "$tmp"
+if [ "$src" = "-" ]; then cat >> "$tmp"; else cat "$src" >> "$tmp"; fi
 name=iris_$(basename "$tmp")
 scp -q "$tmp" "$host:$name"                                  # lands in the remote user's home dir
 rm -f "$tmp"
