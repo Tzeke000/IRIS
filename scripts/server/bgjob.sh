@@ -31,6 +31,8 @@ while IFS='=' read -r k _; do
   case "$k" in VR_SUITE_OWNER|VR_IN_LANE|VR_LANE|VR_FGLOG|VR_BG|VR_LOG|VR_QUIET_HELD) continue;; esac   # vr.sh's INTERNAL state (test_opsguard's unset list) — never leak a caller's
   case "$k" in VR_*|RB_*|TL_*|CLIENTSMOKE_*|GATE_*|REGRESS_*|LIVE_*|ZFIGHT_*|MP_*|XR_*) ENVARGS+=(--setenv="$k=${!k}");; esac
 done < <(env)
+# (12-19) the user manager's PATH lacks ~/.local/bin ⇒ a bare `vr.sh` in a job died rc 127 (hf25). Always carry it.
+ENVARGS+=(--setenv="PATH=$HOME/.local/bin:$PATH")
 [ ${#ENVARGS[@]} -gt 0 ] && echo "env → job: ${ENVARGS[*]//--setenv=/}"
 # (loadproof-1124) start on the POOL cores (harness tools/cpuplan.sh; a sched affinity, not a cpuset): lanes it starts re-pin
 CPUPOOL=$(bash /data/projects/vr_iris/harness/tools/cpuplan.sh pool 2>/dev/null); [ -n "$CPUPOOL" ] && [ "${IRIS_CPU_POOL:-1}" != 0 ] && ENVARGS+=(-p "CPUAffinity=$CPUPOOL")
