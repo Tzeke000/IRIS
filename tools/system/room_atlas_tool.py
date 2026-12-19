@@ -66,7 +66,8 @@ def _atlases() -> list[Path]:
                   key=lambda p: p.name, reverse=True)
 
 
-def _sweep(g: dict[str, Any]) -> dict[str, Any]:
+def _sweep(g: dict[str, Any], pans=_GRID_PANS, tilts=_GRID_TILTS,
+           settle: float = _SETTLE_S) -> dict[str, Any]:
     import cv2
     from brain import frame_store
     from brain import visual_attention as va
@@ -88,13 +89,13 @@ def _sweep(g: dict[str, Any]) -> dict[str, Any]:
     # sentry's motion gate honors the gesture window; without this, the
     # sweep's own hops read as room motion and the sentry engaged pursuit
     # MID-SWEEP. Same contract as attention_gesture.
-    est = len(_GRID_PANS) * len(_GRID_TILTS) * (_SETTLE_S + 0.6) + 5.0
+    est = len(pans) * len(tilts) * (settle + 0.6) + 5.0
     g.setdefault("_attention_follow", {})["gesture_until"] = t0 + est
     try:
-        for tilt in _GRID_TILTS:
-            for pan in _GRID_PANS:
+        for tilt in tilts:
+            for pan in pans:
                 act.look_at(float(pan), float(tilt))
-                time.sleep(_SETTLE_S)
+                time.sleep(settle)
                 res = frame_store.get_buffered_frame(max_age_sec=2.0)
                 if res.frame is None:
                     stops.append({"pan": pan, "tilt": tilt, "file": None,
@@ -117,7 +118,7 @@ def _sweep(g: dict[str, Any]) -> dict[str, Any]:
         except Exception:
             pass
     manifest = {"id": atlas_id, "ts": int(t0),
-                "grid": {"pans": _GRID_PANS, "tilts": _GRID_TILTS},
+                "grid": {"pans": list(pans), "tilts": list(tilts)},
                 "stops": stops,
                 "sweep_s": round(time.time() - t0, 1)}
     (out_dir / "manifest.json").write_text(
@@ -159,8 +160,10 @@ def _diff() -> dict[str, Any]:
 
 def _room_atlas(params: dict[str, Any], g: dict[str, Any]) -> dict[str, Any]:
     action = str(params.get("action") or "latest").lower()
-    if action == "sweep":
-        return _sweep(g)
+    if action == "sweep":  # optional finer grid: pans/tilts lists (clamped to the rails), settle seconds
+        pans = [max(-150, min(150, int(x))) for x in params.get("pans") or _GRID_PANS]
+        tilts = [max(-60, min(90, int(x))) for x in params.get("tilts") or _GRID_TILTS]
+        return _sweep(g, pans, tilts, float(params.get("settle") or _SETTLE_S))
     if action == "diff":
         return _diff()
     if action == "latest":
