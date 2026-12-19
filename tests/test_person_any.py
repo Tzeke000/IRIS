@@ -392,3 +392,22 @@ def test_watcher_suppresses_when_zeke_in_vr(monkeypatch):
     assert handled.count(True) == 1
     assert not calls and not dms and not fired                 # no study, no DM, no wake
     assert w._last_event["rule"] == "stranger-frontal-zeke-in-vr"
+
+
+def test_shared_room_stranger_turns_privacy_on_no_study_no_dm(monkeypatch, tmp_path):
+    # 12-19: a roommate walked in with eyes on ⇒ the watcher studied + DM'd him. In a shared room it must not.
+    from brain import unknown_capture as uc
+    monkeypatch.setattr(uc, "STRANGER_DM", True)
+    monkeypatch.setattr(uc, "zeke_in_vr", lambda *a, **k: None)
+    monkeypatch.setattr(uc, "_STATE_DIR", tmp_path)
+    (tmp_path / "shared_room.json").write_text("{}")
+    g = {"_face_results": [face("unknown", size=110)]}
+    w = uc.UnknownCaptureWatcher(g)
+    w.__dict__["_stranger_gate"] = gate()
+    calls, dms = [], []
+    handled = [w._stranger_tick(i * 0.5, study_fn=lambda p: calls.append(p) or {"ok": True},
+                                dm_fn=lambda t: dms.append(t) or {"ok": True}, sharp_fn=lambda bb: 99.0)
+               for i in range(6)]
+    assert handled.count(True) == 1 and calls == [] and dms == []
+    assert '"on": true' in (tmp_path / "privacy_mode.json").read_text()
+    assert (tmp_path / "voice_deliberately_off.json").exists()

@@ -166,6 +166,12 @@ def _room_atlas(params: dict[str, Any], g: dict[str, Any]) -> dict[str, Any]:
         return _sweep(g, pans, tilts, float(params.get("settle") or _SETTLE_S))
     if action == "diff":
         return _diff()
+    if action == "aim":  # (12-19) point the head and STAY (e.g. look down at the desk in a shared room)
+        from brain import visual_attention as va
+        pan = max(-150.0, min(150.0, float(params.get("pan", 0))))
+        tilt = max(-60.0, min(90.0, float(params.get("tilt", -55))))
+        va.build_actuator().look_at(pan, tilt)
+        return {"ok": True, "aimed": {"pan": pan, "tilt": tilt}}
     if action == "latest":
         ats = _atlases()
         if not ats:

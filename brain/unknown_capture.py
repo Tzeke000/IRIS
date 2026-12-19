@@ -62,6 +62,8 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
+_STATE_DIR = Path(__file__).resolve().parents[1] / "state"   # tests point this at a tmp dir
+
 ROOT = Path(__file__).resolve().parent.parent
 DRAFTS_DIR = ROOT / "faces" / "_drafts"
 
@@ -424,6 +426,20 @@ class UnknownCaptureWatcher:
                                 "note": "Zeke online in the temple + one face in frame = Zeke in the Quest; "
                                         "no study, no DM, no wake (guard 11-13)"}
             _log(f"stranger trigger SUPPRESSED - Zeke is in VR (one face): {ev}")
+            return True
+        # (12-19) SHARED ROOM (state/shared_room.json, a roommate): an unknown face is most likely him —
+        # never study/photograph/DM; switch PRIVACY ON instead (same files as scripts/server/privacy.sh on).
+        root = _STATE_DIR
+        if (root / "shared_room.json").exists():
+            gate.cooldown_until = now + 600.0
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
+            (root / "privacy_mode.json").write_text(json.dumps({"on": True, "since": stamp, "why": "unknown face in shared room"}))
+            v = root / "voice_deliberately_off.json"
+            if not v.exists():
+                v.write_text(json.dumps({"off": True, "why": "privacy mode", "since": stamp}))
+            self._last_event = {"rule": "stranger-shared-room-privacy", "ts": now, "trigger": ev,
+                                "note": "shared room: no study, no photo, no DM — privacy ON (eyes park ≤5 min)"}
+            _log(f"stranger in SHARED ROOM -> privacy ON, no study: {ev}")
             return True
         # Move the head only if the servo is ALREADY running — a stopped head was stopped
         # on purpose (Zeke gaming / asleep). study_face hands the head back on release.
