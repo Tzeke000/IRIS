@@ -229,6 +229,15 @@ def zeke_presence() -> dict[str, Any]:
 
 def _servo(g: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
     """attention_smooth through the tool registry (no import cycle)."""
+    # (12-20) the AUTOMATIC capture path never starts the head against a deliberate stop (servo_deliberately_off.json
+    # off:true — e.g. Zeke 12-19 "don't track the roommate"); it started tracking person:any on an unknown and ran ~25 min.
+    if params.get("action") == "start":
+        try:
+            flag = json.loads((_STATE_DIR / "attention" / "servo_deliberately_off.json").read_text())
+            if flag.get("off"):
+                return {"ok": False, "skipped": "servo deliberately off"}
+        except (OSError, ValueError):
+            pass
     try:
         from tools.tool_registry import _REGISTRY
         td = _REGISTRY.get("attention_smooth")

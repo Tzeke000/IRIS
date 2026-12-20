@@ -422,3 +422,20 @@ def _isolated_state(monkeypatch, tmp_path):
     from brain import unknown_capture as uc
     monkeypatch.setattr(uc, "_STATE_DIR", tmp_path / "state_iso")
     (tmp_path / "state_iso").mkdir()
+
+
+def test_capture_servo_respects_deliberate_off(monkeypatch):
+    # 12-20: the unknown-capture path started person:any tracking while servo_deliberately_off.json said off (Zeke: don't track the roommate).
+    from brain import unknown_capture as uc
+    st = uc._STATE_DIR
+    (st / "attention").mkdir(parents=True, exist_ok=True)
+    (st / "attention" / "servo_deliberately_off.json").write_text('{"off": true}')
+    called = []
+    import tools.tool_registry as tr
+    class TD:
+        handler = staticmethod(lambda p, g: called.append(p) or {"ok": True})
+    monkeypatch.setitem(tr._REGISTRY, "attention_smooth", TD)
+    r = uc._servo({}, {"action": "start", "target": "person:unknown"})
+    assert r.get("skipped") and called == []
+    uc._servo({}, {"action": "stop"})          # stops still go through
+    assert called == [{"action": "stop"}]
