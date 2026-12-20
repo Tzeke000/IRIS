@@ -185,7 +185,7 @@ Quirks we found (all verified with a numpy twin of the C++, `scratch_acoustics/f
 - **`material_behaviour.json`:** an `alpha` field on all 25 classes, plus carpet/marble/porcelain overrides. The diff is
   +29/−28 lines, all one-line inserts; no reader other than room_acoustics.
 - **Unit `room_acoustics_unit.gd`: 9/9 PASS.**
-  - Textbook rooms A1–A3, Eyring vs Sabine A4, monotonic A5.
+  - Textbook rooms A1–A3, Eyring vs Sabine A4, monotonic A5, an open doorway A6.
   - Mapper vs Freeverb M1/M2.
   - **M3 is the real engine:** an impulse through the mapped AudioEffectReverb, captured, gives T20 = 3.29 s against the
     3.48 s target (0.94). The numpy twin predicts 0.88–0.94 broadband.
