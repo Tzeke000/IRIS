@@ -88,7 +88,7 @@ def main():
         bi = range(s["bar_index"][0], s["bar_index"][1] + 1)
         voc = float(np.median([bars[i]["vocals"] - bars[i]["full"] for i in bi]))
         key, votes = section_key(seg, sr) if len(seg) > sr * 4 else ("?", 0)
-        rows.append({**{k: s[k] for k in ("label", "start", "end", "bars")}, "lufs": round(lufs, 1),
+        rows.append({**{k: s[k] for k in ("label", "start", "end", "bars")}, "bar1": s["bar_index"][0] + 1, "lufs": round(lufs, 1),
                      "vocal_rel_db": round(voc, 1), "key": key, "key_votes": votes})
     drops = [r for r in rows if r["label"] == "drop"]
     loudest = max(rows, key=lambda r: r["lufs"])
@@ -112,8 +112,7 @@ def main():
     gk = song.get("key", {}).get("estimate")
     for r in rows:
         if gk and r["key_votes"] >= 3 and r["key"].lower() != gk.lower():
-            bar = r["bars"] and song["sections"][rows.index(r)]["bar_index"][0] + 1
-            notes.append(f"Key: the {r['label']} at {mmss(r['start'])} (bar {bar}) reads {r['key']} "
+            notes.append(f"Key: the {r['label']} at {mmss(r['start'])} (bar {r['bar1']}) reads {r['key']} "
                          f"({r['key_votes']}/4 profiles) vs {gk} for the song — a modulation, or a wobble.")
     prof = song.get("key", {}).get("essentia_profiles", {})
     if len({v["key"] for v in prof.values()}) > 2:
