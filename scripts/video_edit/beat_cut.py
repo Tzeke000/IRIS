@@ -1,6 +1,6 @@
 """Cut footage to music: every cut lands on a downbeat (Zeke's music-scene rule), shots start at a scene change.
 
-usage: /home/iris/venvs/iris-v100/bin/python scripts/video_edit/beat_cut.py MUSIC.wav CLIP1 [CLIP2 ...] --out out.mp4
+usage: /home/iris/venvs/iris-v100/bin/python scripts/video_edit/beat_cut.py MUSIC.wav [CLIP1 CLIP2 ... | --shots shots.json] --out out.mp4
          [--map song_map.json] [--bars 1] [--from 0] [--dur 30] [--size 1920x1080] [--fps 30] [--shots shots.json]
 Downbeats: --map (analyze_song.py output) or beat_this run in the musicai venv. Shots: PySceneDetect scene starts,
 taken round-robin across clips (first scene of each clip whose length fits the slot). --shots JSON = list of
@@ -39,7 +39,7 @@ def scenes(video: str) -> list[tuple[float, float]]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("music")
-    ap.add_argument("clips", nargs="+")
+    ap.add_argument("clips", nargs="*", help="videos (not needed with --shots)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--map", default="")
     ap.add_argument("--bars", type=int, default=1, help="bars per shot")
