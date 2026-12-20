@@ -121,9 +121,11 @@ Quirks we found (all verified with a numpy twin of the C++, `scratch_acoustics/f
    echoes (`in = src + fb·in[n − predelay]`). The default fb is 0.4, so our TempleReverb (40 ms) and HallReverb (90 ms) buses
    add a 0.4-decay **flutter** at 40/90 ms on top of the tail. Rooms want fb = 0. Street canyons could *use* it: predelay =
    2·width/c, fb about 0.3 gives a flutter between parallel walls.
-3. **The 4 allpasses are lossy:** y = 0.51·buf − 0.7·x keeps 0.49 of the energy each, so 0.058 after all four. Freeverb at
-   wet 1 is therefore **5–25 dB quieter** than a real room's reverberant field relative to the direct sound at 1 m. The bus
-   fader has to carry the level (`volume_db`).
+3. **The 4 allpasses are LOSSLESS** (corrected 12-19 by acousticsab_1219): `buf[n] = 0.7·buf[n−L] + x; y = buf[n−L] − 0.7·buf[n]`
+   is (z⁻ᴸ − 0.7)/(1 − 0.7z⁻ᴸ), a true allpass. The first version read buf[n−L] as a delayed input ("lossy, 0.058 after four",
+   "wet 1 is 5–25 dB quieter than a room") — wrong by 12.4 dB; the fixed numpy twin matches a real-engine capture to 5e-5. Freeverb's
+   late energy is still set by the comb loop gain r in the band you care about (mid, 707 Hz): the bus fader (`volume_db`) carries
+   the rest, now within ~2 dB of the room in the engine (room_acoustics_unit M4).
 4. **The Area3D send** (`audio_stream_player_3d.cpp _calc_reverb_vol`): with uniformity 1 and the listener inside the zone, the
    send is the source's *unattenuated* level × amount. That is physically right, because a diffuse field is the same level
    everywhere in the room. At uniformity 0 the send falls off with distance like the direct sound.
