@@ -242,3 +242,114 @@ Quirks we found (all verified with a numpy twin of the C++, `scratch_acoustics/f
 6. Registry gaps:
    - drywall/gypsum: no material yet; it absorbs strongly at 125 Hz, 0.29.
    - octave rows for metal and outdoor ground.
+
+## F. Game LEVEL vs physics, and open air (acoustics2_1219, after Zeke 12-19 22:1x: "too echoy and wet … as well as normal open-air sounds")
+
+### F1. How wet games make rooms, and why it is less than physics
+- **Physics makes nearly every room "wet" at game distances.** The critical distance r_c ≈ 0.057·√(V/T) is under 1 m for the gallery,
+  the garage and a church (A1). So a physically correct late level puts the reverb *louder than the voice* at any normal talking
+  distance. The physical model gave late +11 dB (hall) and +15 dB (gallery) over the direct sound at 3 m (ab_table.md). That is
+  the wash Zeke heard.
+- **Speech clarity targets (the bar voices must clear).** C50 (early ≤ 50 ms vs late energy, ISO 3382-1) above **+2…+3 dB** is "good".
+  A University of Illinois PHYS406 slide puts 2 dB as the minimum for > 80 % syllable intelligibility; the Wikipedia intelligibility
+  table says > 3 dB. STI > 0.6 is "good" (IEC 60268-16), and > 0.75 is the classroom target (Ecophon). In measured rooms, RT 0.49 s
+  gave C50 ≈ +14 dB / STI 0.93, while RT 2.38 s gave C50 ≈ −0.8 dB / STI 0.60 (PMC5966308 table 2).
+  Sources: https://en.wikipedia.org/wiki/Intelligibility_(communication) ·
+  https://www.ecophon.com/en/about-us/acoustic-knowledge/room-acoustic-descriptors/speech-clarity/ ·
+  https://pmc.ncbi.nlm.nih.gov/articles/PMC5966308/table/t2
+  **Freeverb has no early reflections, so in our engine direct/late IS C50.**
+- **Headphone reverb sounds wetter than the same room heard with two ears.** A monaural sound needs a **2–6 dB higher direct-to-reverberant
+  ratio** to be judged as reverberant as a binaural one. The effect is largest for impulsive sounds (gunshots).
+  Source: Microsoft Research, "Reverberation Perception with One and Two Ears", https://www.microsoft.com/en-us/research/?p=166127
+  Our reverb bus is not binaural or head-tracked (the Godot Area3D send goes to a plain stereo Freeverb), so a physical level reads up
+  to ~6 dB too wet.
+- **Engines ship a wetness trim on top of the simulation.** Project Acoustics has "Wetness Adjustment (dB) … added to the
+  pre-computed reverb level" and a "Decay Time Multiplier" on the simulated RT60, per source or global. Its Unity version has a
+  "Wetness" dB-vs-distance curve.
+  Sources: https://learn.microsoft.com/en-us/gaming/acoustics/unreal-wwise-design ·
+  https://learn.microsoft.com/en-us/gaming/acoustics/unity-design (now archived to docs.xbox.com)
+  Other engines have the equivalent:
+  - Steam Audio: a per-source "Reflections Mix Level", https://valvesoftware.github.io/steam-audio/doc/unreal/reverb-settings.html
+  - Meta XR Audio: a "Reverb Send Level" (direct untouched), https://developers.meta.com/horizon/documentation/unreal/meta-xr-audio-sdk-wwise-parameter-reference/
+  - Wwise Rooms: the designer sets the room bus effect and the send levels, and acoustics only *modulates* them,
+    https://audiokinetic.com/a-wwise-approach-to-spatial-audio-part-3-beyond-early-reflections
+  ⇒ **Shipped practice: the simulation picks the LENGTH and colour; a designer owns the LEVEL.**
+- **When interiors are too wet, readability suffers.** Hunt: Showdown had a bug that "upped the reverb for all interiors. Suddenly, when
+  approaching a compound, it felt like an audio zoo". Update 2.4 reworked indoor gun elements for "smoother attenuation" so players
+  can read distance.
+  Sources: https://www.cryengine.com/news/view/cryengine-forge-making-hunt-showdown ·
+  https://devtrackers.gg/hunt-showdown/p/58a1f340-dev-insight-audio-design-recap-what-s-new-in-update-2-4
+- **VR speech in game rooms.** Popp & Murphy (Univ. of York, *Virtual Worlds* 3:3, 2024) found listeners disliked both too-dry and
+  too-reverberant speech. Sound-designed reverbs won only where the real room had weak clarity (low D50) or ringing. Their conclusion:
+  designers "can intervene and prioritise speech intelligibility over audio-visual congruency in acoustically challenging game spaces".
+  Source: https://eprints.whiterose.ac.uk/208046 (read from the abstract; pypdf/poppler are not on the server, so the body is unread ✗)
+- **Meta (VR).** Meta asks for "a natural balance between the direct path and reflections", which matters for distance cues. It also
+  says to keep the reverb and early-reflection sliders "at reasonable values". It gives no numbers ✗.
+  Sources: https://developers.meta.com/horizon/design/audio-intro-env-modeling/ ·
+  https://developers.meta.com/vr/documentation/unreal/meta-xr-audio-sdk-fmod-troubleshooting/
+- **Mix practice ("reverb is a seasoning").** Keep reverb on a 100 %-wet return so the dry sound cuts through. Duck the reverb under
+  the dry sound and high-pass the return, because "sloppy reverb … smeared over the mix, reducing clarity".
+  Source: iZotope, https://www.izotope.com/en/learn/essential-tips-for-mixing-reverb.html
+- **Not found ✗:** a published Wwise or FMOD default send dB, and any numbers from GDC talks by The Last of Us Part II or
+  Half-Life: Alyx. TLOU2 interviews say reverb "played a big role" in contrasting dense/open and active/dead spaces, with no levels
+  given (https://www.asoundeffect.com/?p=487608). Alyx used Steam Audio for HRTF and occlusion, and no reverb levels are published
+  (https://roadtovr.com/?p=93286).
+
+### F2. Open air
+- **No tail.** The sky absorbs (α = 1), so there is no diffuse field. Real outdoor sound is the direct sound plus:
+  - **Ground reflection.** It interferes with the direct sound and gives the "ground effect", noticed "over distances of several meters
+    and more" at 200–600 Hz. A broad dip at ~500–1000 Hz shows over soft ground, and pressure doubles (+6 dB) at very low frequency.
+    Over thick grass, up to ~10 dB/100 m extra at 2 kHz. Wind and temperature gradients can shift levels by up to 20 dB.
+    Source: SFU Handbook for Acoustic Ecology, https://www.sfu.ca/sonic-studio-webdav/handbook/Sound_Propagation.html
+    At our 3–30 m the ground reflection arrives < 5 ms late and fuses with the direct sound, so it is a colour, not an echo
+    (skipped in code).
+  - **Air absorption,** ISO 9613-1 at 20 °C / 50 % RH, computed from the standard's formula (https://sengpielaudio.com/AirdampingFormula.htm),
+    in dB/km:
+
+    | band (Hz) | 63 | 125 | 250 | 500 | 1k | 2k | 4k | 8k |
+    |---|---|---|---|---|---|---|---|---|
+    | dB/km | 0.12 | 0.44 | 1.3 | 2.7 | 4.7 | 9.9 | 30 | 105 |
+
+    This is negligible for slaps under 100 m. It is what makes a shot 500 m away dull (−15 dB at 4 kHz, −50 dB at 8 kHz).
+  - **Echo threshold.** For impulses, echoes are heard above ~50 ms; for speech, fusion ends at ~50 ms; for music it can reach ~100 ms.
+    Haas: a reflection 10–30 ms late can be 10 dB louder than the direct sound and still not be heard separately.
+    Sources: https://en.wikipedia.org/wiki/Precedence_effect · https://www.sfu.ca/sonic-studio-webdav/cmns/Handbook5/handbook/Precedence_Effect.html
+    50 ms = a wall at 8.6 m, 100 ms = 17 m. A building wall nearer than ~9 m thickens the shot; beyond that it is heard as a slap.
+  - **Ambient masking.** A quiet rural night is 25 dB(A), a quiet urban day 50, a busy city 60–70 (https://noisequest.psu.edu/noisebasics-basics.html).
+    Wind in leaves adds ~1.5 dB(A) per m/s [unverified]. Faint far echoes drown in it, which is why there is a cut-off distance.
+  - **Forests** do have a short diffuse reverb, ~1.3–1.7 s at 1 kHz (Forum Acusticum 2025, https://dael.euracoustics.org/confs/fa2025/data/articles/000147.pdf,
+    snippet [unverified]). Not modelled; a future "forest" zone.
+- **How games do outdoor gunshot tails without a wash:**
+  - **CoD MW (2019):** "ray-casts are drawn to find collisions with geometry where positional sound reflections are played in 3D space",
+    delayed by the speed of sound. Reflections depend on the distance to buildings, indoor vs outdoor, and the weapon; "more powerful
+    weapons have more prominent reflections". It also has a separate reverb + slap-delay DSP system. Convolution was too expensive.
+    Sources: https://www.asoundeffect.com/call-of-duty-modern-warfare-sound/ · https://blog.activision.com/call-of-duty/2019-07/Modern-Warfare-Initial-Intel-Creating-an-Orchestra-of-Incredible-Audio-Effects-Weapon-Sounds-in-Call-of-Duty-Modern-Warfare
+  - **Hunt: Showdown 2.4:** an Echo System "only used on gunshots and explosions" (distant terrain) (devtrackers link above).
+  - **Battlefield 4:** an "Area Type (used for selecting gun tails)" parameter (https://www.mcvuk.com/heard-about-battlefield-4/).
+  - **Arma 3 1.42:** "tails, interior tails added" (https://dev.arma3.com/post/spotrep-00040).
+  - **PUBG:** sound at 340 m/s, so a shot 340 m away lands ~1 s after the flash (https://www.pcgamer.com/how-gunshot-sounds-work-in-playerunknowns-battlegrounds/).
+  - **Pattern:** discrete, positioned, delayed reflections + a per-area baked tail on LOUD sources only. Never a reverb bus on open air.
+    Voices outdoors stay dry.
+
+### F3. What LUMEN does now (`scripts/room_acoustics.gd`, commits d6450f38 + 9e73d978; unit 12/12)
+- **LENGTH = physics** (RT60 → room_size/damping, unchanged).
+- **LEVEL** `game_db = min(physical late + WET_DB, clear_cap(V))` re the direct sound at 1 m:
+  - `WET_DB −6`: the binaural gap (F1), as a Project-Acoustics-style global trim.
+  - `clear_cap`: the late level stays **CLEAR_DB 6 dB under the direct sound at TALK_M 3 m**, i.e. −15.5 dB re 1 m. That is C50 ≥ +3 "good"
+    plus 3 dB, which covers the mapper's ±2 dB short-tail error (M4) and several talkers' tails summing.
+  - Huge rooms get + up to HUGE_DB 6, rising with log V from 2 000 to 20 000 m³.
+- **Which rule wins:** the cap binds in every room we have (gallery, avatar hall, bedroom, garage, a 1 600 m³ church). Physics + WET_DB
+  only wins in cathedral-size spaces (25 000 m³: −13.5 vs a cap of −9.5).
+- **The +6 dB HIGH cap (acousticsab_1219) is retired.** The clarity cap is always below it.
+- **Open air:** no late reverb; `open_slap(wall_m, mat)` gives one reflection off a wall ≤ SLAP_MAX_M 40 m (2d/c, −20·log 2d + 10·log(1−α)),
+  e.g. 10 m concrete = 58 ms / −26 dB re 1 m (16.6 dB under the direct at 3 m). Far terrain stays the gun's baked tail.
+- **A/B:** `scratch_acoustics/ab2_rooms.mp3` + `ab2_table.md`.
+
+  | | hall AR | hall speech | gallery AR | gallery speech |
+  |---|---|---|---|---|
+  | today | +3.6 | +6.2 | −6.1 | −2.6 |
+  | new (dB late re direct @3 m) | −5.6 | −5.4 | −4.6 | −3.6 |
+
+  The physical model (ab 1) was +11…+16.
+- **Not wired live yet.** When wired: voice.gd's 3 zones should use these params, and the temple ring zone should go
+  (it is open air ⇒ no bus).
