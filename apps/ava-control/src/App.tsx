@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import * as d3 from "d3";
-import ForceGraph3D from "3d-force-graph";
-import { REGIONS, regionOf, nodeColorFor, brainForce, brainCore, systemGraph, isJunkTopic } from "./brainRegions";
 import { API_BASE, ApiLogEntry, authHeaders, getJson, getText, postJson, registerApiLogger, withToken } from "./api";
 import { JsonBlock, Kv, Section } from "./components/Ui";
+import BrainPanel, { type BrainEdge, type BrainNode } from "./components/BrainPanel";
+import DebugPanel from "./components/DebugPanel";
+import { chatText } from "./chatText";
 import LiveWords from "./components/LiveWords";
 import { StatusCorner, StatusTopBar, useStatusBoard } from "./components/StatusBoard";
 import ServerPanel from "./components/ServerPanel";
@@ -28,79 +28,6 @@ type ChatMessage = {
   meta?: Record<string, unknown>;
   ts?: number;
 };
-
-// ── Brain-tab performance caps ──────────────────────────────────────────
-// The 3D force-graph renders sluggishly with large graphs. The lunch run
-// had 654 nodes / 6122 edges and produced ~15fps. Caps below keep the
-// scene under what an RTX 5060 can render at 60fps with the OrbCanvas
-// also active. Nodes are kept by weight (top by activation_count *
-// last_activated freshness); edges are filtered to those connecting two
-// surviving nodes, then capped by strength.
-// 2026-07-08 (Zeke): "literally every single memory ... should all be in here
-// to some capacity, whether you're using it or not." Caps raised from 200/500
-// to bounds we don't currently hit (462 nodes / 1202 edges today) — everything
-// renders; liveness now drives SIZE (nodeVal), not presence. The type-aware
-// liveness seat-picker below only engages if the graph ever outgrows these.
-const BRAIN_GRAPH_MAX_NODES = 1000;
-const BRAIN_GRAPH_MAX_EDGES = 2500;
-
-
-// ── Iris-centric brain layout ────────────────────────────────────────────
-// Per docs/BRAIN_ARCHITECTURE.md: Iris's identity sits at (0,0,0) as the
-// gravitational center. Concentric rings around it carry identity anchors
-// closest, then people by trust score, then active concerns, then
-// memories by recency, with regional clusters at the outer edge.
-//
-// Tier 0:  AVA SELF (the center node, pinned)
-// Tier 1:  Identity anchors — IDENTITY, SOUL, USER nodes from ava_core/
-// Tier 2:  People (trust-weighted; high trust = closer)
-// Tier 3:  Active concerns / threads / current curiosity
-// Tier 4:  Memory nodes (decay-weighted; recent = closer)
-// Tier 5:  Outer / unclassified
-const AVA_BRAIN_TIER_RADII = [0, 80, 180, 300, 450, 600] as const;
-const AVA_BRAIN_TIER_COLORS = {
-  0: "#a78bfa",  // ava self — warm violet
-  1: "#f5c518",  // identity anchors — gold
-  2: "#4299e1",  // people — blue (intensity scaled by trust below)
-  3: "#ed64a6",  // active threads / curiosity — pink
-  4: "#68d391",  // memories — green
-  5: "#888888",  // outer/misc — grey
-} as const;
-
-function classifyAvaBrainTier(node: any): number {
-  // Identity anchors have explicit `_tier` we set when injecting.
-  if (typeof node?._tier === "number") return Number(node._tier);
-  const t = String(node?.type || "").toLowerCase();
-  const id = String(node?.id || "");
-  // iris-self / type "self" = the self-model node (me from the inside) —
-  // tier 0 violet, visually distinct from iris-the-person in the family web
-  // (Zeke 2026-07-08: "one is you thinking about you, one is you outside you").
-  if (id === "ava-self" || id === "ava_self" || t === "ava-self") return 0;
-  if (id === "iris-self" || id === "iris_self" || t === "self") return 0;
-  if (id.startsWith("identity-") || id.startsWith("soul-") || id.startsWith("user-anchor")) return 1;
-  if (t === "person") return 2;
-  if (t === "curiosity" || t === "concern" || t === "thread") return 3;
-  if (t === "memory" || t === "topic" || t === "event" || t === "opinion" || t === "emotion") return 4;
-  return 5;
-}
-
-function trustScoreOf(node: any): number {
-  // trust is sometimes nested in notes or carried as a top-level number.
-  // Default 0.4 — middle of the trust band.
-  const direct = Number(node?.trust_score ?? node?.trust ?? NaN);
-  if (Number.isFinite(direct)) return Math.max(0, Math.min(1, direct));
-  return 0.4;
-}
-
-function ageDecayOf(node: any): number {
-  // 0..1 where 1 = freshly activated, 0 = ancient. Used to pull recent
-  // memories closer to center within the memory ring.
-  const last = Number(node?.last_activated || 0);
-  if (!last) return 0.0;
-  const ageDays = Math.max(0, (Date.now() / 1000 - last) / 86400);
-  // 0d=1, 7d=0.5, 30d=0.1
-  return Math.max(0, Math.exp(-ageDays / 10));
-}
 
 // ── Presence-v2 feature flags ───────────────────────────────────────────
 // When PRESENCE_V2_ENABLED is true, the streaming speaking-text and
@@ -187,62 +114,6 @@ function hexToRgbTriplet(hex: string): string {
 }
 
 
-
-type BrainNode = {
-  id: string;
-  label: string;
-  type: string;
-  weight: number;
-  last_activated: number;
-  activation_count: number;
-  color: string;
-  notes: string;
-};
-
-type BrainEdge = {
-  source: string;
-  target: string;
-  relationship: string;
-  strength: number;
-  last_fired: number;
-};
-
-type BrainRenderNode = BrainNode & {
-  x?: number;
-  y?: number;
-  fx?: number | null;
-  fy?: number | null;
-};
-
-type BrainRenderEdge = BrainEdge & {
-  source: string | BrainRenderNode;
-  target: string | BrainRenderNode;
-};
-
-type BrainGraphRender = {
-  g: d3.Selection<SVGGElement, unknown, null, undefined>;
-  link: d3.Selection<SVGLineElement, BrainRenderEdge, SVGGElement, unknown>;
-  node: d3.Selection<SVGCircleElement, BrainRenderNode, SVGGElement, unknown>;
-  ring: d3.Selection<SVGCircleElement, BrainRenderNode, SVGGElement, unknown>;
-  labels: d3.Selection<SVGTextElement, BrainRenderNode, SVGGElement, unknown>;
-  nodes: BrainRenderNode[];
-  links: BrainRenderEdge[];
-};
-
-const BRAIN_NODE_TYPES: Array<{ type: string; color: string; description: string }> = [
-  { type: "person", color: "#ed64a6", description: "People Iris knows" },
-  { type: "topic", color: "#4299e1", description: "Subjects and concepts" },
-  { type: "emotion", color: "#f5c518", description: "Emotional states" },
-  { type: "memory", color: "#9f7aea", description: "Stored memories" },
-  { type: "opinion", color: "#ecc94b", description: "Iris's formed opinions" },
-  { type: "curiosity", color: "#00d4d4", description: "Things Iris wonders about" },
-  { type: "self", color: "#68d391", description: "Iris's self-concept" },
-  { type: "event", color: "#ff6b00", description: "Events that happened" },
-];
-
-function brainEdgeKey(edge: Pick<BrainEdge, "source" | "target" | "relationship">): string {
-  return `${String(edge.source)}->${String(edge.target)}::${String(edge.relationship || "")}`;
-}
 
 type FinetunePrereq = {
   ready?: boolean;
@@ -415,35 +286,18 @@ export default function App() {
     active_nodes: [],
     firing_paths: [],
   });
-  const [selectedBrainNode, setSelectedBrainNode] = useState<BrainNode | null>(null);
   // Middle-click → recenter orb. orbRecenterCounter increments on each
   // middle-click; OrbCanvas watches the prop and snaps drift back to (0,0).
   // orbRecenterPulse drives a brief scale-up CSS animation so the user gets
   // immediate visual feedback even before the Three.js drift settles.
   const [orbRecenterCounter, setOrbRecenterCounter] = useState(0);
   const [orbRecenterPulse, setOrbRecenterPulse] = useState(false);
-  // 3D brain graph (3d-force-graph). The container div is the mount point;
-  // fgRef holds the constructed ForceGraph3D instance so we can update data
-  // without rebuilding the WebGL scene.
-  const brainGraph3DContainerRef = useRef<HTMLDivElement | null>(null);
-  const brainGraph3DInstanceRef = useRef<any>(null);
-  const [brainGraphSyncing, setBrainGraphSyncing] = useState<boolean>(false);
   // 12-16 brain v2: my live tool registry becomes the motor strip (fetched once when the Brain tab opens).
   const [brainTools, setBrainTools] = useState<{ name: string; description?: string }[]>([]);
   useEffect(() => {
     if (tab !== "brain" || brainTools.length) return;
     getJson<{ tools?: { name: string; description?: string }[] }>("/api/v1/tools").then((d) => setBrainTools(d.tools ?? [])).catch(() => {});
   }, [tab, brainTools.length]);
-  // Legacy 2D refs kept for typing — unused now but referenced in stale effects.
-  const brainSvgRef = useRef<SVGSVGElement | null>(null);
-  const brainZoomTransformRef = useRef(d3.zoomIdentity);
-  const brainRenderRef = useRef<BrainGraphRender | null>(null);
-  const brainSimulationRef = useRef<d3.Simulation<BrainRenderNode, undefined> | null>(null);
-  const brainInitDoneRef = useRef(false);
-  const lastBrainInitCountRef = useRef(0);
-  const brainInitSvgRef = useRef<SVGSVGElement | null>(null);
-  const firedEdgesRef = useRef<Map<string, number>>(new Map());
-  const [brainStatsBar, setBrainStatsBar] = useState({ nodes: 0, edges: 0, active: 0, mostConnected: "—" });
   const [finetuneStatus, setFinetuneStatus] = useState<Record<string, unknown>>({});
   const [finetunePrep, setFinetunePrep] = useState<Record<string, unknown>>({});
   const [finetunePrereq, setFinetunePrereq] = useState<FinetunePrereq>({});
@@ -1385,11 +1239,6 @@ export default function App() {
   const pollBrainActive = useCallback(async () => {
     try {
       const res = await getJson<{ active_nodes?: BrainNode[]; firing_paths?: BrainEdge[] }>("/api/v1/brain/active");
-      const now = Date.now();
-      const recent = firedEdgesRef.current;
-      for (const e of Array.isArray(res.firing_paths) ? res.firing_paths : []) {
-        recent.set(brainEdgeKey(e), now);
-      }
       setBrainActive({
         active_nodes: Array.isArray(res.active_nodes) ? res.active_nodes : [],
         firing_paths: Array.isArray(res.firing_paths) ? res.firing_paths : [],
@@ -1488,7 +1337,6 @@ export default function App() {
   const mood = asRecord(snap?.mood);
   const style = asRecord(snap?.style);
   const snapshotBrainGraph = asRecord(snap?.brain_graph);
-  const snapshotNodesByType = asRecord(snapshotBrainGraph?.nodes_by_type);
   const toolsBlock = asRecord(snap?.tools);
 
   // Dual-brain status from snapshot
@@ -1639,7 +1487,7 @@ export default function App() {
     return () => { alive = false; clearInterval(iv); };
   }, []);
   const displayMessages = useMemo(() => {
-    const hist = chatHist.slice(-200);
+    const hist = chatHist.slice(-200).filter((m) => chatText(m) || !m.content);      // a host notice alone is not a message
     if (!thoughtMsgs.length) return hist;
     const tsOf = (m: ChatMessage) => Number(m.ts ?? 0);
     const oldest = hist.length ? Math.min(...hist.map(tsOf).filter((t) => t > 0)) : 0;
@@ -1812,317 +1660,6 @@ export default function App() {
   // Prefer shared state for camera display. Falls back to frameUrl only when
   // shared state hasn't loaded yet (cold start or paused stream).
   const sharedCameraSrc = liveFrameSrc || frameUrl;
-  const activeBrainIdSet = useMemo(
-    () => new Set((brainActive.active_nodes || []).map((n) => String(n.id))),
-    [brainActive.active_nodes]
-  );
-  const selectedBrainNeighbors = useMemo(() => {
-    if (!selectedBrainNode) return [] as BrainNode[];
-    const id = String(selectedBrainNode.id);
-    const linked = new Set<string>();
-    for (const e of brainGraph.edges) {
-      if (String(e.source) === id) linked.add(String(e.target));
-      if (String(e.target) === id) linked.add(String(e.source));
-    }
-    return brainGraph.nodes.filter((n) => linked.has(String(n.id))).slice(0, 20);
-  }, [selectedBrainNode, brainGraph.edges, brainGraph.nodes]);
-
-  useEffect(() => {
-    if (tab !== "brain") return;
-    const update = () => {
-      const degree = new Map<string, number>();
-      for (const e of brainGraph.edges) {
-        const source = String(e.source);
-        const target = String(e.target);
-        degree.set(source, (degree.get(source) ?? 0) + 1);
-        degree.set(target, (degree.get(target) ?? 0) + 1);
-      }
-      let mostConnected = "—";
-      let maxDegree = -1;
-      for (const n of brainGraph.nodes) {
-        const d = degree.get(String(n.id)) ?? 0;
-        if (d > maxDegree) {
-          maxDegree = d;
-          mostConnected = n.label || String(n.id);
-        }
-      }
-      setBrainStatsBar({
-        nodes: brainGraph.nodes.length,
-        edges: brainGraph.edges.length,
-        active: brainActive.active_nodes.length,
-        mostConnected,
-      });
-    };
-    update();
-    const id = window.setInterval(update, 5000);
-    return () => window.clearInterval(id);
-  }, [tab, brainGraph.nodes, brainGraph.edges, brainActive.active_nodes.length]);
-
-  // ── 3D brain graph (3d-force-graph) ──────────────────────────────────────
-  // Initialize ONCE when the brain tab first becomes visible. Data updates
-  // happen via .graphData() in a separate effect — we never tear down the
-  // WebGL scene on data changes, so the graph never dims or "loads in".
-  useEffect(() => {
-    if (tab !== "brain") return;
-    if (!brainGraph3DContainerRef.current) return;
-    if (brainGraph3DInstanceRef.current) return;  // already initialized
-
-
-    try {
-      // 3d-force-graph's typings declare the constructor result as non-callable
-      // on the instance; the documented runtime API is `ForceGraph3D()(domEl)`.
-      // Cast via a local any to suppress the TS check.
-      const FG: any = ForceGraph3D as any;
-      const container = brainGraph3DContainerRef.current as HTMLElement;
-      const w0 = container.clientWidth || 0;
-      const h0 = container.clientHeight || 0;
-      console.info("[brain-3d] init container dims", { width: w0, height: h0 });
-      const fg = FG()(container)
-        .backgroundColor("rgba(0,0,0,0)")
-        .width(w0 || 800)
-        .height(h0 || 620)
-        .nodeLabel((node: any) => {
-          const t = String(node.type || "node");
-          const lbl = String(node.label || node.id || "");
-          const w = Number(node.weight || 0).toFixed(2);
-          if (node._tier === 0) return `Iris — center of mind`;
-          if (node._tier === 1) return `Identity anchor: ${lbl}`;
-          if (t === "tool") return `tool: ${lbl} — ${String(node.notes || "").slice(0, 140)}`;
-          if (t === "sense" || t === "core") return lbl;
-          return `${t}: ${lbl} (w=${w}) · ${REGIONS.find((r) => r.id === regionOf(node))?.label ?? ""}`;
-        })
-        // 12-16: coloured by brain lobe (brainRegions.ts), brighter when fresh.
-        .nodeColor((node: any) => nodeColorFor(node, ageDecayOf(node)))
-        .nodeVal((node: any) => {
-          if (node._tier === 0) return 24;            // self — biggest
-          if (node._tier === 1) return 9;             // anchors — large
-          if (node._val) return node._val;            // 12-16 v2: core / senses / body / tools set their own size
-          if (regionOf(node) === "cortex") return 0.35;  // 12-16: loose topic words = a faint surface dusting, not the show
-          // Liveness drives size: recently-used memories swell, untouched
-          // ones shrink to small-but-present (never hidden — Zeke 2026-07-08).
-          const live = ageDecayOf(node);              // 1 fresh → 0 ancient
-          return 0.5 + Number(node.weight || 0) * 2 + live * 5;
-        })
-        .linkColor((l: any) => (l._core ? "rgba(127,233,255,0.9)" : "rgba(255,255,255,0.18)"))
-        .linkWidth((l: any) => (l._core ? 1.6 : 0.5))
-        .linkDirectionalParticles((l: any) => (l._core ? 4 : 1))
-        .linkDirectionalParticleSpeed(0.005)
-        .linkOpacity(0.4)
-        .onNodeClick((node: any) => {
-          setSelectedBrainNode(node as BrainNode);
-        });
-      brainGraph3DInstanceRef.current = fg;
-      (window as unknown as { __irisBrainGraph?: unknown }).__irisBrainGraph = fg;   // the guide spins/zooms it on the tour
-      // 12-16: brain-shaped layout — every node pulled toward a stable point in its lobe (brainRegions.ts),
-      // links weakened so cross-lobe links don't drag the lobes together; a faint shell outlines the brain.
-      try {
-        fg.d3Force("avaRadial", brainForce(() => fg.graphData()?.nodes || []));
-        fg.d3Force("link")?.strength?.(0.015);
-        fg.d3Force("charge")?.strength?.(-6);
-        fg.d3Force("center", null);
-        fg.scene().add(brainCore());
-        fg.cameraPosition({ x: 0, y: -90, z: 1150 }, { x: 0, y: -90, z: 0 }, 0);   // whole brain + spine + body in view
-      } catch (fErr) {
-        console.warn("[brain-3d] brain layout setup failed", fErr);
-      }
-      // After mount, wait a frame and re-apply size — the container may have
-      // been zero-sized when init ran (flex/grid layout settling), in which
-      // case the WebGL canvas is invisible until we resize it.
-      requestAnimationFrame(() => {
-        try {
-          const cw = container.clientWidth || 0;
-          const ch = container.clientHeight || 0;
-          if (cw > 0 && ch > 0) {
-            fg.width(cw).height(ch);
-            console.info("[brain-3d] post-init resize", { width: cw, height: ch });
-          } else {
-            console.warn("[brain-3d] container still zero-sized after init", { cw, ch });
-          }
-        } catch (re) {
-          console.error("[brain-3d] post-init resize failed", re);
-        }
-      });
-      // Keep the renderer aligned with container resizes — the previous
-      // window-resize listener only fired on tab change, missing layout
-      // shifts from the side panel or DevTools docking.
-      try {
-        const ro = new ResizeObserver((entries) => {
-          for (const entry of entries) {
-            const cr = entry.contentRect;
-            if (cr.width > 0 && cr.height > 0) {
-              try {
-                fg.width(cr.width).height(cr.height);
-              } catch { /* ignore */ }
-            }
-          }
-        });
-        ro.observe(container);
-        // Stash on the instance so we can disconnect on unmount.
-        (fg as any)._avaResizeObserver = ro;
-      } catch (roErr) {
-        console.warn("[brain-3d] ResizeObserver unavailable", roErr);
-      }
-      console.info("[brain-3d] init succeeded");
-    } catch (e) {
-      console.error("[brain-3d] init failed", e);
-    }
-  }, [tab]);
-
-  // Push graph data into the 3D scene whenever it changes. Never blanks the
-  // canvas — the graph just morphs to the new node/edge set.
-  // Optimization: the raw graph can have 600+ nodes and 6000+ edges, which
-  // tanks the renderer to ~15fps. Cap to BRAIN_GRAPH_MAX_NODES (top by
-  // weight) and BRAIN_GRAPH_MAX_EDGES (highest strength among surviving
-  // node pairs). Also skip the update entirely when the brain tab isn't
-  // visible — pointless work that can starve the orb's frame budget.
-  useEffect(() => {
-    const fg = brainGraph3DInstanceRef.current;
-    if (!fg) return;
-    if (tab !== "brain") return;  // skip when tab not focused
-    setBrainGraphSyncing(true);
-    try {
-      const rawNodes = (brainGraph.nodes || []).filter((n) => !isJunkTopic(n));   // 12-16: grammar-word topics hidden
-      const rawEdges = brainGraph.edges || [];
-      // Type-aware LIVENESS cap (2026-07-08): a flat top-N-by-weight cull let
-      // the memory-note flood push RARE types (people! curiosities! events!)
-      // out of view. And weight alone is static — Zeke: the lights should
-      // "pass to the memories you're USING; if you're not using it, it sinks
-      // back" (it stays on disk, always look-back-able). So the seat-picker
-      // scores by liveness — recent activation (48h half-life) + usage count
-      // + weight — with rare types guaranteed up to 50 seats per type first.
-      const liveScore = (n: any) => {
-        const lastAct = Number(n.last_activated || 0);
-        const ageH = Math.max(0, (Date.now() / 1000 - lastAct) / 3600);
-        const recency = Math.exp(-ageH / 48);
-        const usage = Math.log1p(Number(n.activation_count || 0));
-        return recency * 2 + usage + Number(n.weight || 0);
-      };
-      let topNodes = rawNodes;
-      if (rawNodes.length > BRAIN_GRAPH_MAX_NODES) {
-        const RARE_TYPES = new Set(["person", "self", "curiosity", "event", "emotion", "opinion"]);
-        const RARE_KEEP_PER_TYPE = 50;
-        const byWeight = [...rawNodes].sort((a, b) => liveScore(b) - liveScore(a));
-        const keep: typeof rawNodes = [];
-        const keptIds = new Set<string>();
-        const rareCounts: Record<string, number> = {};
-        for (const n of byWeight) {
-          const t = String((n as any).type || "");
-          if (!RARE_TYPES.has(t)) continue;
-          if ((rareCounts[t] = (rareCounts[t] || 0) + 1) > RARE_KEEP_PER_TYPE) continue;
-          keep.push(n);
-          keptIds.add(n.id);
-        }
-        for (const n of byWeight) {
-          if (keep.length >= BRAIN_GRAPH_MAX_NODES) break;
-          if (keptIds.has(n.id)) continue;
-          keep.push(n);
-          keptIds.add(n.id);
-        }
-        topNodes = keep;
-      }
-      const survivingIds = new Set(topNodes.map((n) => n.id));
-      // Keep edges where both endpoints survived; sort by strength descending.
-      const survivingEdges = rawEdges.filter(
-        (e) => survivingIds.has((e as any).source) && survivingIds.has((e as any).target)
-      );
-      let topEdges = survivingEdges;
-      if (survivingEdges.length > BRAIN_GRAPH_MAX_EDGES) {
-        topEdges = [...survivingEdges]
-          .sort((a, b) => Number((b as any).strength || 0) - Number((a as any).strength || 0))
-          .slice(0, BRAIN_GRAPH_MAX_EDGES);
-      }
-      if (rawNodes.length !== topNodes.length || rawEdges.length !== topEdges.length) {
-        console.info("[brain-3d] capped", {
-          nodes: `${rawNodes.length}->${topNodes.length}`,
-          edges: `${rawEdges.length}->${topEdges.length}`,
-        });
-      }
-      // Inject AVA SELF + identity anchors at the center. Per
-      // docs/BRAIN_ARCHITECTURE.md the self anchors are the gravitational
-      // center; concept-graph nodes orbit around them. Tag each node with
-      // `_tier` for the radial force layout below.
-      const enrichedNodes = topNodes.map((n) => {
-        const out: any = { ...n };
-        out._tier = classifyAvaBrainTier(out);
-        return out;
-      });
-      const avaSelfNode: any = {
-        id: "ava-self",
-        label: "IRIS",
-        type: "ava-self",
-        weight: 1.0,
-        _tier: 0,
-        // Pin to origin so the force layout treats it as the absolute center.
-        fx: 0, fy: 0, fz: 0,
-      };
-      // Identity anchors — pinned in a small ring around ava-self.
-      const anchorRadius = AVA_BRAIN_TIER_RADII[1];
-      const identityAnchors: any[] = [
-        { id: "identity-anchor", label: "IDENTITY", type: "identity_anchor", weight: 0.95, _tier: 1,
-          fx: anchorRadius, fy: 0, fz: 0 },
-        { id: "soul-anchor", label: "SOUL", type: "identity_anchor", weight: 0.95, _tier: 1,
-          fx: -anchorRadius / 2, fy: anchorRadius * Math.sqrt(3) / 2, fz: 0 },
-        { id: "user-anchor", label: "USER", type: "identity_anchor", weight: 0.95, _tier: 1,
-          fx: -anchorRadius / 2, fy: -anchorRadius * Math.sqrt(3) / 2, fz: 0 },
-      ];
-      const sys = systemGraph(brainTools, avaSelfNode.id);   // 12-16 v2: spine, senses, Vector, tools
-      const finalNodes = [avaSelfNode, ...identityAnchors, ...enrichedNodes, ...sys.nodes];
-      fg.graphData({
-        nodes: finalNodes,
-        links: [...topEdges.map((e) => ({ ...e })), ...sys.links],
-      });
-    } catch (e) {
-      console.error("[brain-3d] graphData failed", e);
-    } finally {
-      // Quick clear — the sync indicator only flashes briefly.
-      window.setTimeout(() => setBrainGraphSyncing(false), 250);
-    }
-  }, [brainGraph, tab, brainTools]);
-
-  // Pause/resume the force simulation based on tab focus. 3d-force-graph
-  // runs the physics every frame even when the canvas isn't visible —
-  // pausing reclaims those cycles for the orb (the only thing the user
-  // is watching when the brain tab isn't active).
-  useEffect(() => {
-    const fg = brainGraph3DInstanceRef.current;
-    if (!fg) return;
-    try {
-      if (tab === "brain") {
-        if (typeof fg.resumeAnimation === "function") fg.resumeAnimation();
-      } else {
-        if (typeof fg.pauseAnimation === "function") fg.pauseAnimation();
-      }
-    } catch (e) {
-      console.warn("[brain-3d] pause/resume failed", e);
-    }
-  }, [tab]);
-
-  // Active node pulse highlighting on the 3D graph.
-  useEffect(() => {
-    const fg = brainGraph3DInstanceRef.current;
-    if (!fg) return;
-    try {
-      fg.nodeColor((node: any) => (activeBrainIdSet.has(String(node.id)) ? "#ffffff" : nodeColorFor(node, ageDecayOf(node))));
-    } catch { /* ignore */ }
-  }, [activeBrainIdSet]);
-
-  // Resize the 3D graph when the window or container changes size.
-  useEffect(() => {
-    if (tab !== "brain") return;
-    const fg = brainGraph3DInstanceRef.current;
-    const container = brainGraph3DContainerRef.current;
-    if (!fg || !container) return;
-    const resize = () => {
-      try {
-        fg.width(container.clientWidth);
-        fg.height(container.clientHeight);
-      } catch { /* ignore */ }
-    };
-    resize();
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, [tab]);
-
   useEffect(() => {
     if (tab !== "brain") return;
     if (brainLoading) return;
@@ -2217,17 +1754,6 @@ export default function App() {
     }
   };
 
-  const lastReplyPresent =
-    lastChatResponse &&
-    (
-      (typeof lastChatResponse.reply === "string" && lastChatResponse.reply.trim() !== "") ||
-      (typeof lastChatResponse.assistant_reply === "string" &&
-        lastChatResponse.assistant_reply.trim() !== "") ||
-      (typeof lastChatResponse.message === "string" && lastChatResponse.message.trim() !== "") ||
-      (typeof lastChatResponse.text === "string" && lastChatResponse.text.trim() !== "")
-    );
-
-  const lastReplyEmpty = lastChatResponse !== null && !lastReplyPresent;
   const prereqChecks = finetunePrereq.checks ?? {};
   const canStartFinetune = Boolean(finetunePrereq.ready);
 
@@ -2693,7 +2219,7 @@ export default function App() {
                       return (
                         <div key={i} className={`chat-bubble chat-${rk}`}>
                           <span className="chat-role">{sourceLabel}</span>
-                          <div className="chat-text">{String(m.content ?? "")}</div>
+                          <div className="chat-text">{chatText(m)}</div>
                         </div>
                       );
                     })}
@@ -2737,113 +2263,8 @@ export default function App() {
           )}
 
           {tab === "brain" && (
-            <div className="op-pane op-pane-brain">
-              <div className="brain-layout">
-                <div className="brain-canvas-wrap" style={{ position: "relative" }}>
-                  <div className="brain-stats-bar">
-                    NODES: {brainStatsBar.nodes} EDGES: {brainStatsBar.edges} ACTIVE: {brainStatsBar.active} MOST CONNECTED:{" "}
-                    {brainStatsBar.mostConnected}
-                  </div>
-                  {/* Sync indicator — small text top-right; never dims the graph. */}
-                  {(brainGraphSyncing || brainLoading) && (
-                    <div style={{
-                      position: "absolute", top: 8, right: 12, zIndex: 5,
-                      fontSize: 11, color: "#7eb6ff", letterSpacing: "0.05em",
-                      pointerEvents: "none",
-                    }}>
-                      Syncing…
-                    </div>
-                  )}
-                  {brainGraphError && brainGraph.nodes.length === 0 && (
-                    <div style={{
-                      position: "absolute", top: "40%", left: 0, right: 0,
-                      textAlign: "center", color: "#a3b1c0", zIndex: 4,
-                      pointerEvents: "none",
-                    }}>
-                      Graph fetch failed: {brainGraphError}
-                    </div>
-                  )}
-                  {/* 3D WebGL graph mount. Drag = rotate, right-drag = pan,
-                       scroll = zoom, middle-click = recenter on AVA SELF. */}
-                  <div
-                    ref={brainGraph3DContainerRef}
-                    className="brain-canvas"
-                    style={{ width: "100%", height: 620, background: "transparent", borderRadius: 6 }}
-                    onMouseDown={(ev) => {
-                      // Middle button — recenter the camera on the AVA SELF
-                      // node and reset zoom. Reachable from anywhere on the
-                      // canvas because it bubbles from inside the ForceGraph
-                      // child elements.
-                      if (ev.button !== 1) return;
-                      ev.preventDefault();
-                      const fg = brainGraph3DInstanceRef.current;
-                      if (!fg) return;
-                      try {
-                        // 800 distance is the d3-force-3d default camera
-                        // distance after init; use it as our "reset zoom".
-                        if (typeof fg.cameraPosition === "function") {
-                          fg.cameraPosition({ x: 0, y: -90, z: 1150 }, { x: 0, y: -90, z: 0 }, 600);
-                        }
-                      } catch (re) {
-                        console.warn("[brain-3d] middle-click recenter failed", re);
-                      }
-                    }}
-                  />
-                  <div className="brain-legend">
-                    <h4>BRAIN REGIONS</h4>
-                    {REGIONS.map((r) => (
-                      <div key={r.id} className="brain-legend-row" title={r.what}>
-                        <span className="brain-legend-dot" style={{ backgroundColor: r.color, color: r.color }} />
-                        <span className="brain-legend-type">{r.label}{r.id === "core" ? "" : ` · ${r.id === "tools" ? brainTools.length : brainGraph.nodes.filter((n) => !isJunkTopic(n) && regionOf(n) === r.id).length}`}</span>
-                        <span className="brain-legend-desc">{r.what}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                <aside className="brain-side-panel">
-                  <h3>Brain Activity</h3>
-                  <p className="op-muted">Active nodes: {brainActive.active_nodes.length}</p>
-                  <div className="brain-active-list">
-                    {(brainActive.active_nodes || []).slice(0, 12).map((n) => (
-                      <div key={n.id} className="brain-active-item">
-                        <span style={{ color: n.color }}>{n.label}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <h3>Selected Node</h3>
-                  {selectedBrainNode ? (
-                    <div className="brain-node-details">
-                      <p>{selectedBrainNode.label}</p>
-                      <p>Type: {selectedBrainNode.type}</p>
-                      <p>Weight: {Number(selectedBrainNode.weight || 0).toFixed(2)}</p>
-                      <p>Activations: {selectedBrainNode.activation_count}</p>
-                      <p>Last: {selectedBrainNode.last_activated ? new Date(selectedBrainNode.last_activated * 1000).toLocaleString() : "—"}</p>
-                      <p>{selectedBrainNode.notes || "No notes"}</p>
-                      <p>Connected: {selectedBrainNeighbors.map((n) => n.label).join(", ") || "None"}</p>
-                    </div>
-                  ) : (
-                    <p className="op-muted">Click a node to inspect details.</p>
-                  )}
-                  <h3>Stats</h3>
-                  <p>Total nodes: {brainGraph.nodes.length}</p>
-                  <p>Total edges: {brainGraph.edges.length}</p>
-                  <p>Active (30s): {brainActive.active_nodes.length}</p>
-                  <p>Most activated: {String(snapshotBrainGraph?.most_activated ?? "—")}</p>
-                  <p>
-                    Last bootstrap:{" "}
-                    {Number(snapshotBrainGraph?.last_bootstrap ?? 0) > 0
-                      ? new Date(Number(snapshotBrainGraph?.last_bootstrap) * 1000).toLocaleString()
-                      : "—"}
-                  </p>
-                  <p>
-                    Types: person {Number(snapshotNodesByType?.person ?? 0)}, topic {Number(snapshotNodesByType?.topic ?? 0)},
-                    emotion {Number(snapshotNodesByType?.emotion ?? 0)}, memory {Number(snapshotNodesByType?.memory ?? 0)},
-                    opinion {Number(snapshotNodesByType?.opinion ?? 0)}, curiosity {Number(snapshotNodesByType?.curiosity ?? 0)},
-                    self {Number(snapshotNodesByType?.self ?? 0)}, event {Number(snapshotNodesByType?.event ?? 0)}
-                  </p>
-                </aside>
-              </div>
-            </div>
+            <BrainPanel graph={brainGraph} active={brainActive.active_nodes} tools={brainTools} syncing={brainLoading}
+              error={brainGraphError} snapshotGraph={snapshotBrainGraph} />
           )}
 
           {tab === "status" && (
@@ -3848,125 +3269,11 @@ export default function App() {
           )}
 
           {tab === "debug" && (
-            <div className="op-pane op-pane-debug">
-              <h1 className="op-h1">Debug</h1>
-              <p className="op-lead">
-                Operator HTTP instrumentation. Paste <strong>Backend Debug Export</strong> for a full Iris handoff.
-              </p>
-
-              <Section title="1 — Live API response log">
-                <div className="debug-toolbar">
-                  <button type="button" className="btn ghost" onClick={() => setApiCallLog([])}>
-                    Clear log
-                  </button>
-                  <span className="op-muted">{apiCallLog.length}/50 entries · newest first</span>
-                </div>
-                <div className="debug-log-scroll">
-                  {apiCallLog.length === 0 ? (
-                    <p className="op-muted">No API calls recorded yet.</p>
-                  ) : (
-                    apiCallLog.map((e, idx) => (
-                      <div key={`${e.timestamp}-${e.endpoint}-${idx}`} className="debug-api-entry">
-                        <div className="debug-api-meta">
-                          <span className="debug-ts">{e.timestamp}</span>
-                          <span className={`debug-status ${e.status >= 400 ? "bad" : ""}`}>{e.status}</span>
-                          <span className="debug-endpoint">{e.endpoint}</span>
-                        </div>
-                        <pre className="debug-pre">{e.responseBody}</pre>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </Section>
-
-              <Section title="2 — Last chat response (POST /api/v1/chat)">
-                {lastChatResponse === null ? (
-                  <p className="op-muted">No chat POST completed in this session yet.</p>
-                ) : (
-                  <>
-                    <p className="debug-reply-flag">
-                      reply field:{" "}
-                      <strong className={lastReplyPresent ? "debug-ok" : "debug-bad"}>
-                        {lastReplyPresent ? "present (non-empty)" : "missing or empty"}
-                      </strong>
-                    </p>
-                    <p className="debug-reply-flag">
-                      debug_reply_source:{" "}
-                      <strong>
-                        {typeof lastChatResponse.debug_reply_source === "string"
-                          ? lastChatResponse.debug_reply_source
-                          : "empty"}
-                      </strong>
-                    </p>
-                    {lastReplyEmpty ? (
-                      <p className="debug-fat-warn">
-                        Reply text was empty after checking reply → assistant_reply → message → text. Inspect JSON below.
-                      </p>
-                    ) : null}
-                    <pre className="debug-pre">{JSON.stringify(lastChatResponse, null, 2)}</pre>
-                  </>
-                )}
-              </Section>
-
-              <Section title="3 — Backend debug export">
-                <div className="debug-toolbar">
-                  <button type="button" className="btn primary" disabled={debugExportBusy} onClick={() => void fetchDebugExport()}>
-                    {debugExportBusy ? "Fetching…" : "Fetch debug export"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn ghost"
-                    disabled={!debugExportText}
-                    onClick={() => void copyToClipboard(debugExportText, "debug export")}
-                  >
-                    Copy to clipboard
-                  </button>
-                </div>
-                <p className="op-muted">
-                  GET <code>/api/v1/debug/export</code> — plain-text bundle from{" "}
-                  <code>build_debug_export(host)</code>.
-                </p>
-                <pre className="debug-pre tall">{debugExportText || "(not fetched)"}</pre>
-              </Section>
-
-              <Section title="4 — Snapshot raw (last poll)">
-                <button
-                  type="button"
-                  className="btn ghost"
-                  disabled={!lastSnapshotRaw}
-                  onClick={() =>
-                    lastSnapshotRaw && void copyToClipboard(JSON.stringify(lastSnapshotRaw, null, 2), "snapshot JSON")
-                  }
-                >
-                  Copy to clipboard
-                </button>
-                <pre className="debug-pre tall">
-                  {lastSnapshotRaw ? JSON.stringify(lastSnapshotRaw, null, 2) : "(no snapshot yet)"}
-                </pre>
-              </Section>
-
-              <Section title="5 — App event log">
-                <button
-                  type="button"
-                  className="btn ghost"
-                  disabled={appEventLog.length === 0}
-                  onClick={() =>
-                    void copyToClipboard(
-                      appEventLog.map((r) => `[${r.ts}] ${r.message}`).join("\n"),
-                      "event log"
-                    )
-                  }
-                >
-                  Copy to clipboard
-                </button>
-                <pre className="debug-pre tall">
-                  {appEventLog.length === 0
-                    ? "(no events)"
-                    : appEventLog.map((r) => `[${r.ts}] ${r.message}`).join("\n")}
-                </pre>
-              </Section>
-            </div>
+            <DebugPanel calls={apiCallLog} onClearCalls={() => setApiCallLog([])} lastReply={lastChatResponse}
+              exportText={debugExportText} fetchExport={{ busy: debugExportBusy, run: () => void fetchDebugExport() }}
+              snapshot={lastSnapshotRaw} events={appEventLog} copy={copyToClipboard} />
           )}
+
           {customTabs.map((ct) =>
             tab === ct.id ? (
               <CustomTabRenderer key={`pane_${ct.id}`} config={ct} snap={snap} />
