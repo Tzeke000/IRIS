@@ -196,6 +196,23 @@ def tiktok_draft(video, sound, caption):
     if not on_screen("Drafts"): d.click(137, 864); time.sleep(1)           # close the hashtag suggestions
     tap("Drafts"); d.press("home"); return "✓ draft saved: " + caption
 
+def tiktok_story(video):
+    """Post a vertical clip as a STORY with its own sound (first done by hand 12-22). Gallery's Share, because TikTok drops a
+    file shared from adb. Stops unless the Gallery shows a clip of the right length and TikTok says it is up."""
+    d = dev(); secs = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", video],
+                                           capture_output=True, text=True).stdout)
+    push(video); d.set_orientation("n"); d.app_start("com.sec.android.gallery3d", stop=True); time.sleep(3)
+    if on_screen("Not now"): tap("Not now")
+    tap("Pictures"); d.click(150, 533); time.sleep(2)                     # newest item = top-left of the grid
+    if not any(on_screen(f"00:{s:02d}") for s in (int(secs), round(secs))):
+        raise Fail(f"✗ Gallery opened something else (expected a {secs:.0f} s video)")
+    if on_screen("Pause"): tap("Pause")
+    tap("Share"); x, y = find("TikTok"); d.click(x, y - 140); tap("Your Story", 20)
+    if not wait_any("s ago", t=60): raise Fail("✗ tapped Your Story but never saw it go up — check the profile, do NOT just retry")
+    tap("Profile"); time.sleep(3)
+    if not on_screen("storyring"): raise Fail("✗ no story ring on the profile — check by hand, do NOT just retry")
+    return "✓ story is up: " + os.path.basename(video)
+
 def tiktok_post(words):   # words from the caption, so the wrong draft can never go out
     d = dev(); tiktok_profile(); tap("Drafts:")
     d.click(175, find("Music")[1] - 170); tap("Next", 10); time.sleep(2)   # first tile (its ♪ sound tag)
@@ -315,7 +332,7 @@ def cam(side="back", out=""):
 CMDS = {"ui": ui, "tap": lambda l: f"tapped {l!r} {tap(l, 0)}", "type": type_, "key": lambda k: (dev().press(k), "ok")[1],
         "open": lambda p: (dev().app_start(p), "ok")[1], "wake": wake, "shot": shot, "browse": browse, "push": push,
         "clip": lambda: dev().clipboard, "times": lambda: "\n".join(f"{c:14} usually {usual(c)} s" for c in sorted(
-        {json.loads(l)["cmd"] for l in open(TIMES)})) if os.path.exists(TIMES) else "no history yet", "install": install, "note": note, "tiktok_draft": tiktok_draft, "tiktok_post": tiktok_post, "tiktok_stats": tiktok_stats, "tiktok_comments": tiktok_comments, "tiktok_reply": tiktok_reply, "cam": cam, "tiktok_like": tiktok_like, "tidy": tidy, "spotify_play": spotify_play}
+        {json.loads(l)["cmd"] for l in open(TIMES)})) if os.path.exists(TIMES) else "no history yet", "install": install, "note": note, "tiktok_draft": tiktok_draft, "tiktok_post": tiktok_post, "tiktok_story": tiktok_story, "tiktok_stats": tiktok_stats, "tiktok_comments": tiktok_comments, "tiktok_reply": tiktok_reply, "cam": cam, "tiktok_like": tiktok_like, "tidy": tidy, "spotify_play": spotify_play}
 
 TIMES = os.path.expanduser("~/IRIS/state/phone_times.jsonl")
 
