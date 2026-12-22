@@ -5,14 +5,16 @@ Why (ops research 2026-11-02, Zeke asked about weekly restarts): blind timed res
 they fix here (cognition gap, memory-save contract, twin-spawn risk). Restart a part only when a
 MEASURED trend says it is aging. This collects the trend:
 
-  every run (iris-aging-probe.timer, 30 min): for each target process, sample RSS, thread count,
+  every run (iris-aging-probe.timer, 30 min): for each target process, sample memory (RSS + swap), thread count,
   open fds and uptime -> append to state/health/aging.jsonl (capped);
   then, per target and per process LIFETIME (same pid + start time), fit a least-squares slope over
   the last 7 days and write state/health/aging.json:
      verdict  ok      - flat or no trend
               watch   - growing, but < AGING_PCT_WEEK or < MIN_SPAN_H of data
-              aging   - growing >= AGING_PCT_WEEK per week over >= MIN_SPAN_H  -> plan a quiet-hours
-                        restart under the pre-restart contract (never automatic).
+              aging   - growing >= AGING_PCT_WEEK per week over >= MIN_SPAN_H, and still growing
+                        over the last MIN_SPAN_H (one step up that then stays flat is not a leak)
+                        -> plan a quiet-hours restart under the pre-restart contract (never automatic).
+              gone    - no sample for GONE_S: not running, so no verdict from its old samples
 
 Read-only; never restarts anything. `--print` prints the summary.
 """
@@ -31,7 +33,9 @@ LOG_CAP, LOG_KEEP = 8 << 20, 4 << 20
 WINDOW_S = 7 * 86400
 MIN_SPAN_H = 24.0
 AGING_PCT_WEEK = 20.0          # a guess (research §3.4); tune from the baseline once there is one
-METRICS = ("rss_kb", "threads", "fds")
+GONE_S = 3600.0
+MIN_BASE = 50.0
+METRICS = ("mem_kb", "threads", "fds")   # mem = RSS + swap: a leak that gets swapped out makes RSS SHRINK
 
 # name -> substring that must appear in the process cmdline (first match by largest RSS wins)
 TARGETS = {
@@ -42,7 +46,7 @@ TARGETS = {
     "wirepod": "wire-pod/chipper/chipper",
     "vector_inhabit": "vector_inhabit_daemon",
     "vr_presence": "--bot --presence",
-    "claude_cli": "claude-opus",
+    "claude_cli": "claude --output-format stream-json",   # the host's session; helpers run `claude -p`
 }
 CLK = os.sysconf("SC_CLK_TCK")
 BOOT = None
@@ -63,15 +67,17 @@ def proc_sample(pid: int) -> dict | None:
         fields = stat[stat.rindex(")") + 2:].split()
         start = boot_time() + int(fields[19]) / CLK
         threads = int(fields[17])
-        rss_kb = 0
+        mem = {"VmRSS:": 0, "VmSwap:": 0}
         for line in open(f"/proc/{pid}/status"):
-            if line.startswith("VmRSS:"):
-                rss_kb = int(line.split()[1])
+            k, *v = line.split()
+            if k in mem:
+                mem[k] = int(v[0])
         try:
             fds = len(os.listdir(f"/proc/{pid}/fd"))
         except PermissionError:
             fds = None
-        return {"pid": pid, "start": round(start), "rss_kb": rss_kb, "threads": threads, "fds": fds}
+        return {"pid": pid, "start": round(start), "rss_kb": mem["VmRSS:"], "mem_kb": sum(mem.values()),
+                "threads": threads, "fds": fds}
     except (FileNotFoundError, ProcessLookupError, ValueError, IndexError):
         return None
 
@@ -117,20 +123,28 @@ def analyse(rows: list[dict], now: float) -> dict:
             pts = [(r["ts"], float(r[m])) for r in life if r.get(m) is not None]
             if len(pts) < 3:
                 continue
+            m_span_h = (pts[-1][0] - pts[0][0]) / 3600.0      # this metric's own data, not the process's
             s = slope_per_h(pts)
-            base = max(pts[0][1], 1.0)
+            base = max(pts[0][1], MIN_BASE)      # 3 fds jittering to 9 is noise, not +600 %/week
             pct_week = 100.0 * s * 168.0 / base
             v = "ok"
             if pct_week > 2.0 and s > 0:
-                v = "aging" if (pct_week >= AGING_PCT_WEEK and span_h >= MIN_SPAN_H) else "watch"
+                recent = [p for p in pts if p[0] >= pts[-1][0] - MIN_SPAN_H * 3600]
+                still = 100.0 * slope_per_h(recent) * 168.0 / base >= AGING_PCT_WEEK
+                v = "aging" if (pct_week >= AGING_PCT_WEEK and m_span_h >= MIN_SPAN_H and still) else "watch"
             res["metrics"][m] = {"per_h": round(s, 3), "pct_per_week": round(pct_week, 1), "verdict": v}
         order = {"ok": 0, "watch": 1, "aging": 2}
         res["verdict"] = max((x["verdict"] for x in res["metrics"].values()), key=order.get, default="ok")
+        if now - last["ts"] > GONE_S:
+            res["verdict"] = "gone"
         out[name] = res
     return out
 
 
 def main() -> int:
+    if set(sys.argv[1:]) - {"--print"}:
+        print(__doc__)
+        return 2
     now = time.time()
     found = find_targets()
     LOG.parent.mkdir(parents=True, exist_ok=True)
