@@ -867,6 +867,8 @@ def run(a) -> int:
              "-p", "KillMode=control-group", "-p", f"RuntimeMaxSec={a.timeout}", "-p", f"Nice={a.nice}",
              "-p", f"CPUQuota={a.cpu_quota}", "-p", f"CPUWeight={a.cpu_weight}",
              "-p", "Environment=PYTHONUNBUFFERED=1"]
+    if a.kind == "helper":   # 12-22: one 2 GB python child over the cap killed all of duplex_1222 (30 min in, no report); now only the child dies
+        props += ["-p", "OOMPolicy=continue"]
     if claim:
         # the job can heartbeat/complete itself with these if it wants to (worker.py does it anyway)
         props += [f"--setenv=IRIS_TASK_ID={claim.task_id}", f"--setenv=IRIS_TASK_FENCE={claim.fence}"]
