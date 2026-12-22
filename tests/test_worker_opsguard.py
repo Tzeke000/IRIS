@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_worker_v3_tasks import FakeProc, _job, env  # noqa: E402,F401  (fixture re-export)
 
+os.environ["IRIS_CPU_POOL"] = "0"   # 12-22: the cpuplan.sh call (11-24) is not the job these tests count
+
 
 @pytest.fixture()
 def sent(env, monkeypatch):
