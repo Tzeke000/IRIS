@@ -539,6 +539,7 @@ export default function App() {
   const [liveFrameSrcRaw, setLiveFrameSrc] = useState<string | null>(null);
   // 11-02: nobody can see the window (minimized / covered) ⇒ drop the MJPEG <img> source. That closes the stream,
   // so ~19 fps of 1280x720 JPEGs stop being fetched + decoded for a thumbnail no one is looking at.
+  const [camEpoch, setCamEpoch] = useState(0);   // bumped after any failed poll: a cut MJPEG <img> never says so
   const windowSeen = useRenderVisible();
   const liveFrameSrc = windowSeen ? liveFrameSrcRaw : null;
   // mem0 memory state — refreshed every 30s while Memory tab is active.
@@ -657,6 +658,7 @@ export default function App() {
       try {
         widgetPinnedRef.current = Boolean((s as { widget?: { pinned?: boolean } }).widget?.pinned);
       } catch { /* absent block = unpinned */ }
+      if (pollFailureCountRef.current > 0) setCamEpoch((n) => n + 1);
       pollFailureCountRef.current = 0;
       setOnline(true);
       setConnecting(false);
@@ -988,7 +990,7 @@ export default function App() {
       if (active && !streaming) timeoutId = window.setTimeout(fetchFrame, 0);
     });
     return () => { active = false; window.clearTimeout(timeoutId); };
-  }, [online]);
+  }, [online, camEpoch]);
 
   // Phase 63: WebSocket real-time transport (with REST fallback)
   useEffect(() => {

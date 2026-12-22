@@ -57,6 +57,16 @@ def s_slowreply(pg):
     return pg.input_value(BOX) == "" and any("I have your message" in e for e in err), err
 
 
+def s_camcut(pg):
+    """A restart too short to count as offline left the last camera frame on screen as if it were live."""
+    before = get("/_log")["mjpeg_opens"]
+    get("/_ctl?cam=cut&down=1")
+    time.sleep(7)
+    get("/_ctl?cam=on&down=0")
+    time.sleep(7)
+    return get("/_log")["mjpeg_opens"] > before, {"stream_reopened": get("/_log")["mjpeg_opens"] - before}
+
+
 def main():
     dist = f"{WORK}/{PORT}"
     shutil.copytree(f"{WORK}/dist", dist)
