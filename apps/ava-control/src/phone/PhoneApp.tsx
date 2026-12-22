@@ -191,7 +191,9 @@ function lights({ live, feeds, fresh }: Phone): Record<string, Light[]> {
       ...["mouth", "ears", "post_office"].flatMap(link),
       // the mouth, the ears, the post office and my brain have a better check above
       ...Object.entries(units ?? {}).filter(([u]) => !["mouth", "ears", "postoffice", "stack"].includes(u))
-        .map(([u, s]) => ({ label: UNIT[u] ?? u, ok: s === "active" ? true : s === "failed" || s === "inactive" ? false : null, why: s })),
+        // the temple ears run only while someone is in VR: stopped is their normal state, a crash still says "failed"
+        .map(([u, s]) => u === "vr-hear" && s === "inactive" ? { label: UNIT[u], ok: null, paused: true, why: "Paused: nobody in VR" }
+          : { label: UNIT[u] ?? u, ok: s === "active" ? true : s === "failed" || s === "inactive" ? false : null, why: s }),
       ...(units ? [] : [{ label: "Other services", ok: null, why: "No fresh reading" }]),
     ],
     PC: ["tower_ssh", "desktop_bridge", "mic_link", "wake_on_lan"].flatMap(link),
