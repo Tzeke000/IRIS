@@ -1,0 +1,1 @@
+[SELF-CHECK — automated, not Zeke.] Read /home/iris/IRIS/scratch/self_cron_prompt_live_linux.txt and run it verbatim: that file IS the prompt.

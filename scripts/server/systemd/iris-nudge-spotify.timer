@@ -1,0 +1,9 @@
+[Unit]
+Description=Iris nudge timer: spotify
+
+[Timer]
+OnCalendar=*-*-* 14:17:00
+Unit=iris-nudge@spotify.service
+
+[Install]
+WantedBy=timers.target

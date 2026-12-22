@@ -1,0 +1,9 @@
+[Unit]
+Description=Iris nudge timer: brief
+
+[Timer]
+OnCalendar=*-*-* 07:37:00
+Unit=iris-nudge@brief.service
+
+[Install]
+WantedBy=timers.target

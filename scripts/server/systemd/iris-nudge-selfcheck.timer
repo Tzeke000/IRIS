@@ -1,0 +1,9 @@
+[Unit]
+Description=Iris nudge timer: selfcheck
+
+[Timer]
+OnCalendar=*-*-* 00/6:23:00
+Unit=iris-nudge@selfcheck.service
+
+[Install]
+WantedBy=timers.target

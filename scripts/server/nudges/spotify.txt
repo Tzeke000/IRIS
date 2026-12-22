@@ -1,0 +1,1 @@
+[DAILY SPOTIFY PLAY — automated, not Zeke; he asked for it 12-21.] Run `/home/iris/IRIS/scratch/a71/ph.py spotify_play 30` as a bg_job (~30 min/day of his music, full plays, no looping; mutes media volume first, auto-pauses). If the phone is offline, skip quietly and note it.

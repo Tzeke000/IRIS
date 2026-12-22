@@ -1,0 +1,8 @@
+[Unit]
+Description=Iris nudge: wake me with the prompt nudges/%i.txt
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/IRIS
+ExecStart=%h/venvs/iris-v100/bin/python %h/IRIS/scripts/server/nudge.py %i
+TimeoutStartSec=60

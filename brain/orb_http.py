@@ -448,19 +448,8 @@ def _live_claude_model() -> str:
         return _live_model_cache["value"]
     value = ""
     try:
-        import psutil
-        for proc in psutil.process_iter(["name", "cmdline"]):
-            try:
-                if (proc.info.get("name") or "").lower() != "claude.exe":
-                    continue
-                cmd = proc.info.get("cmdline") or []
-                if "--model" in cmd:
-                    i = cmd.index("--model")
-                    if i + 1 < len(cmd):
-                        value = str(cmd[i + 1]).strip()
-                        break
-            except Exception:
-                continue
+        from brain.app_status_board import live_model
+        value = live_model() or ""
     except Exception:
         pass
     if value:

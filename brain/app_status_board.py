@@ -22,6 +22,7 @@ Samplers run in daemon threads started on the first request (never at import).
 from __future__ import annotations
 
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -102,11 +103,10 @@ def live_model() -> str | None:
                 if name not in ("claude", "claude.exe"):
                     continue
                 cmd = proc.info.get("cmdline") or []
-                if "--model" in cmd:
-                    i = cmd.index("--model")
-                    if i + 1 < len(cmd):
-                        value = str(cmd[i + 1]).strip()
-                        break
+                m = re.search(r"\x00--model[\x00=]([^\x00]+)", "\x00".join(cmd))   # SDK 0.2.201 passes --model=X, older ones --model X
+                if m:
+                    value = m.group(1).strip()
+                    break
             except Exception:
                 continue
     except Exception:
