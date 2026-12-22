@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -21,6 +22,7 @@ import org.json.JSONObject
 
 /** The screen: a WebView showing the bundled page (apps/ava-control/src/phone). Everything that lasts is in TalkService. */
 class MainActivity : Activity() {
+    private var pageGone = false
     private val prefs by lazy { getSharedPreferences("pair", MODE_PRIVATE) }
     private val web by lazy { WebView(this) }
     private var wanted = emptyList<String>()
@@ -37,6 +39,12 @@ class MainActivity : Activity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest) = assets.shouldInterceptRequest(r.url)
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = true
+            /** Android may kill the page's process to get memory back. Unhandled, that takes the conversation down with it. */
+            override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean {
+                pageGone = true
+                if (hasWindowFocus()) recreate()
+                return true
+            }
         }
         setContentView(web)
         web.loadUrl("https://${WebViewAssetLoader.DEFAULT_DOMAIN}/phone.html")
@@ -46,6 +54,7 @@ class MainActivity : Activity() {
     /** The service must start while I am on screen: only then does Android let it keep the mic and camera later. */
     override fun onResume() {
         super.onResume()
+        if (pageGone) return recreate()
         web.onResume()
         TalkService.watching = wanted
         if (prefs.contains("code") && has(RECORD_AUDIO)) startForegroundService(Intent(this, TalkService::class.java))

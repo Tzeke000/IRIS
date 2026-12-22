@@ -324,7 +324,10 @@ class TalkService : LifecycleService() {
                     lastSound = SystemClock.elapsedRealtime()
                 }
                 aec3?.far(pcm)
-                track.write(pcm, 0, pcm.size)
+                if (track != null && track.write(pcm, 0, pcm.size) < 0) {   // Android's audio server restarted
+                    track.release()
+                    track = null
+                }
             }
         }
     }
