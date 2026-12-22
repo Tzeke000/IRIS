@@ -219,3 +219,48 @@ def test_no_listen_opens_between_a_barge_and_its_turn(monkeypatch):
         reader.cancel()
     asyncio.run(main())
     assert "listen" not in calls and calls.count("bargein_watch") >= 2
+
+
+# ---- the reading that vanished (12-22 lunch): x4 gain put the room over CONTINUE_PEAK, so no pause ever ended his turn,
+# ---- and muting threw the whole 109 s away
+def _phone_capture(monkeypatch, frames, phone=True):
+    n = {"i": 0}
+
+    class Mic:
+        t, phone_only = 1.0, phone
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, k):
+            if n["i"] == len(frames):
+                raise ConnectionError("phone muted, and the desk mic is muted too")
+            n["i"] += 1
+            self.t += 0.1
+            return np.full((k, 1), frames[n["i"] - 1], np.float32), False
+    monkeypatch.setattr(core, "_open_mic", lambda *a, **k: Mic())
+    monkeypatch.setattr(core, "_trusted_mic_or_none", lambda c: "net")
+    monkeypatch.setattr(core, "is_muted", lambda: False)
+    monkeypatch.setattr(core, "set_state", lambda *a, **k: None)
+    return core._capture_utterance(Ctx(), 1e9, 300), n["i"]
+
+
+@pytest.mark.parametrize("room", [0.004, 0.016, 0.03])
+def test_a_pause_ends_his_turn_in_a_loud_room(monkeypatch, room):
+    audio, read = _phone_capture(monkeypatch, [room] * 10 + [0.15] * 30 + [room] * 60)
+    assert audio is not None and read <= 10 + 30 + 13
+
+
+def test_muting_mid_sentence_keeps_what_he_said(monkeypatch):
+    audio, _ = _phone_capture(monkeypatch, [0.004] * 10 + [0.15] * 30)
+    assert audio.size >= 30 * 1600
+    with pytest.raises(ConnectionError):                       # nothing said yet: still an error, as before
+        _phone_capture(monkeypatch, [0.004] * 10)
+
+
+def test_the_desk_mic_keeps_its_fixed_levels(monkeypatch):
+    _, read = _phone_capture(monkeypatch, [0.016] * 10 + [0.15] * 30 + [0.016] * 60, phone=False)
+    assert read == 100

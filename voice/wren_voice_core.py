@@ -118,6 +118,8 @@ CONTINUE_PEAK = 0.012                  # during an utterance, peak above this co
                                        # voice — lower than onset so soft trailing words
                                        # and inter-phrase dips don't start the end-of-
                                        # turn clock
+PHONE_FLOOR_X = 2.0                    # phone audio: voice = this much over the quietest frame of the last 5 s. The gateway's
+                                       # x4 lifts the room over CONTINUE_PEAK: no pause was ever silence (12-22, 109 s lost)
 END_SILENCE_S = 1.1                    # trailing silence that ends an utterance. History:
                                        # 1.2 clipped Zeke mid-thought (2026-06-03) → raised
                                        # to 2.0 → 1.4 (2026-06-14) → 1.1 (latency pass, same
@@ -959,6 +961,7 @@ def _capture_utterance(ctx, timeout_s: float, max_s: float,
     stop_evt = threading.Event()
     pause_evt = threading.Event()   # set during trailing silence → worker skips passes (Wren 2026-06-27)
     phone_only = False
+    peaks = collections.deque(maxlen=int(5 / frame_s))
     n_coll = [0, 0]                 # [samples in `collected`, samples at the last voiced frame]
     worker = None
     if (partials is not None and transcribe_fn is not None and prosody_on_pause):
@@ -1021,10 +1024,17 @@ def _capture_utterance(ctx, timeout_s: float, max_s: float,
         with _open_mic(ctx, dev_idx, frame_n, since) as stream:
             set_state("listening", "in call")
             while True:
-                frame, _overflow = stream.read(frame_n)
+                try:
+                    frame, _overflow = stream.read(frame_n)
+                except ConnectionError:
+                    if not started:
+                        raise
+                    break           # he muted, or the mic went away: what he already said still counts
                 phone_only = getattr(stream, "phone_only", False)
                 f = np.asarray(frame).flatten()
                 peak = float(np.abs(f).max()) if f.size else 0.0
+                peaks.append(peak)
+                floor = PHONE_FLOOR_X * min(peaks) if phone_only and len(peaks) > 5 else 0.0
                 now = getattr(stream, "t", None) or time.time()   # the audio's clock (ring: may be behind)
 
                 if not started:
@@ -1041,7 +1051,7 @@ def _capture_utterance(ctx, timeout_s: float, max_s: float,
                         # speech" marker the host quietly re-polls on.
                         time.sleep(0.1)
                         continue
-                    if peak >= ONSET_PEAK:
+                    if peak >= max(ONSET_PEAK, floor):
                         started = True
                         onset_t = now
                         last_voice_t = now
@@ -1057,7 +1067,7 @@ def _capture_utterance(ctx, timeout_s: float, max_s: float,
                     elif asr_stream is not None:
                         asr_stream.pre_onset(f)
                 else:
-                    voiced = peak >= CONTINUE_PEAK
+                    voiced = peak >= max(CONTINUE_PEAK, floor)
                     if (backchannel is not None and backchannel.player.in_self_window(now)
                             and peak < backchannel.cfg["resume_peak"]):
                         # my own backchannel clip is (or just was) playing: anything quieter than
