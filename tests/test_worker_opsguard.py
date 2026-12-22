@@ -215,7 +215,7 @@ def test_sweep_reconciles_detached_rows_from_the_journal(env, monkeypatch):
             c.execute("INSERT INTO jobs(unit,name,kind,start_ts,outcome) VALUES(?,?,?,?,?)", (unit, unit, "job", old, out))
     j = {"iris-worker-a-1.service": JOURNAL_FAIL, "iris-worker-b-1.service": JOURNAL_OK}
     monkeypatch.setattr(env.w, "journal_exit", lambda u: env.w.parse_journal_exit(j.get(u, "")))
-    monkeypatch.setattr(env.w, "running_workers", lambda: ["iris-worker-live-1.service"])
+    monkeypatch.setattr(env.w, "_active_units", lambda pattern: ["iris-worker-live-1.service"])
     out = env.w.sweep()
     with env.w.db() as c:
         got = dict(c.execute("SELECT unit, outcome FROM jobs").fetchall())

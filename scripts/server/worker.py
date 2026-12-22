@@ -296,23 +296,22 @@ def gpu_free_mib() -> int | None:
         return None
 
 
-def running_workers() -> list[str]:
+def _active_units(pattern: str) -> list[str] | None:
+    """Live units matching `pattern`; None = systemctl couldn't tell us (no user bus, timeout), NOT "none running"."""
     try:
-        out = subprocess.run(["systemctl", "--user", "list-units", "--type=service", "--state=active,activating",
-                              "--no-legend", "--plain", f"{PREFIX}*"],
-                             capture_output=True, text=True, timeout=10).stdout
+        r = subprocess.run(["systemctl", "--user", "list-units", "--type=service", "--state=active,activating",
+                            "--no-legend", "--plain", pattern], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
-        return []
-    return [ln.split()[0] for ln in out.splitlines() if ln.strip()]
+        return None
+    return [ln.split()[0] for ln in r.stdout.splitlines() if ln.strip()] if r.returncode == 0 else None
+
+
+def running_workers() -> list[str]:
+    return _active_units(f"{PREFIX}*") or []
 
 
 def supervisors() -> list[str]:
-    try:
-        out = subprocess.run(["systemctl", "--user", "list-units", "--type=service", "--state=active,activating",
-                              "--no-legend", "--plain", "iris-wsup-*"], capture_output=True, text=True, timeout=10).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    return [ln.split()[0] for ln in out.splitlines() if ln.strip()]
+    return _active_units("iris-wsup-*") or []
 
 
 def stop_unit(unit: str) -> None:
@@ -1200,7 +1199,11 @@ def sweep() -> dict:
     out: dict = {"store": store.sweep_expired(actor="worker.py sweep") if store is not None else None}
     if store is not None:   # Phase 3: dependants of a failed/cancelled parent never wait forever
         out["deps_failed"] = store.settle_dependencies(actor="worker.py sweep").get("failed", [])
-    live = set(running_workers())
+    units = _active_units(f"{PREFIX}*")
+    if units is None:   # can't see the units: every live job would read as gone (a helper has no user bus)
+        out["skipped"] = "systemctl unavailable - job rows left as they are"
+        return out
+    live = set(units)
     now = time.time()
     lost, reconciled = [], []
     with db() as c:

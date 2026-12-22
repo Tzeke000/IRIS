@@ -198,7 +198,7 @@ def test_killed_launcher_lease_expires_to_needs_review_via_sweep(env, monkeypatc
         c.execute("INSERT INTO jobs(unit,name,kind,start_ts,outcome,task_id,fence) VALUES(?,?,?,?,?,?,?)",
                   ("iris-worker-orphan-1.service", "orphan", "render", time.time() - 120, "running", tid, fence))
     # the unit outlives its launcher (it keeps its own limits) ...
-    monkeypatch.setattr(env.w, "running_workers", lambda: ["iris-worker-orphan-1.service"])
+    monkeypatch.setattr(env.w, "_active_units", lambda pattern: ["iris-worker-orphan-1.service"])
     out = env.w.sweep()
     assert out["store"]["tasks_needs_review"] == 0 and out["launcher_lost"] == [], "lease live, unit live"
     # ... the lease runs out (no heartbeats) -> needs_review, never silently running
@@ -208,7 +208,7 @@ def test_killed_launcher_lease_expires_to_needs_review_via_sweep(env, monkeypatc
     assert out["store"]["tasks_needs_review"] == 1 and out["launcher_lost"] == []
     assert env.store.get_task(tid)["status"] == "needs_review"
     # ... and once the unit itself is gone, the orphaned jobs row is closed as launcher_lost
-    monkeypatch.setattr(env.w, "running_workers", lambda: [])
+    monkeypatch.setattr(env.w, "_active_units", lambda pattern: [])
     out = env.w.sweep()
     assert out["launcher_lost"] == ["iris-worker-orphan-1.service"]
     assert _job(env.w)["outcome"] == "launcher_lost"
