@@ -189,7 +189,8 @@ class TalkService : LifecycleService() {
                 "cut" -> { cut(); send("cut_ok") }
                 "state" -> server = m.getString("v")
                 "note" -> { note = m.getString("text"); feedSeq++ }
-                "feed" -> { feeds[m.getString("name")] = m.get("d"); feedSeq++ }
+                "feed" -> { feeds[m.getString("name")] = feedSeq + 1 to m.get("d"); feedSeq++ }
+                "ping" -> send("pong", "at" to m.get("at"))
                 "echo" -> echoMode = m.getString("mode")
                 "pause" -> paused = true
                 "resume" -> paused = false
@@ -452,7 +453,8 @@ class TalkService : LifecycleService() {
         @Volatile var running: TalkService? = null; private set
         @Volatile var note: String? = null; private set
         @Volatile var feedSeq = 0; private set
-        val feeds = ConcurrentHashMap<String, Any>()
+        /** name -> (feedSeq when it came, value) */
+        val feeds = ConcurrentHashMap<String, Pair<Int, Any>>()
         /** The feeds the visible screen needs; empty while nobody is looking, so the gateway sends nothing. */
         @Volatile var watching: List<String> = emptyList()
             set(names) { field = names; running?.sendWatch() }

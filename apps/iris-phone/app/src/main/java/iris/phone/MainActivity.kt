@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("pair", MODE_PRIVATE) }
     private val web by lazy { WebView(this) }
     private var wanted = emptyList<String>()
+    private var askedFor: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")    // only our own bundled page ever loads in it
     override fun onCreate(saved: Bundle?) {
@@ -82,8 +83,9 @@ class MainActivity : Activity() {
                 "note" to (TalkService.note ?: JSONObject.NULL), "seq" to TalkService.feedSeq)).toString()
         }
 
+        /** Only what came after `after`: the brain map alone is a megabyte, too much to hand over at every change. */
         @JavascriptInterface
-        fun feeds() = JSONObject(TalkService.feeds as Map<*, *>).toString()
+        fun feeds(after: Int) = JSONObject(TalkService.feeds.filterValues { it.first > after }.mapValues { it.value.second }).toString()
 
         @JavascriptInterface
         fun watch(names: String) = runOnUiThread {
@@ -92,10 +94,10 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun toggleMic() = runOnUiThread { if (has(RECORD_AUDIO)) TalkService.running?.toggleMic() else ask(RECORD_AUDIO) }
+        fun toggleMic() = runOnUiThread { if (has(RECORD_AUDIO)) TalkService.running?.toggleMic() else tapped(RECORD_AUDIO) }
 
         @JavascriptInterface
-        fun camera(on: Boolean) = runOnUiThread { if (has(CAMERA)) TalkService.running?.setCamera(on) else ask(CAMERA) }
+        fun camera(on: Boolean) = runOnUiThread { if (has(CAMERA)) TalkService.running?.setCamera(on) else tapped(CAMERA) }
 
         @JavascriptInterface
         fun chat(text: String) = TalkService.running?.sendChat(text) == true
@@ -120,11 +122,25 @@ class MainActivity : Activity() {
         p.filterNot(::has).takeIf { it.isNotEmpty() }?.let { requestPermissions(it.toTypedArray(), 0) }
     }
 
+    /** He tapped a button that needs `p`. After two refusals Android shows no dialog any more: then its settings page is the only way. */
+    private fun tapped(p: String) {
+        askedFor = p.takeUnless(::shouldShowRequestPermissionRationale)
+        ask(p)
+    }
+
+    /** Back belongs to the page first (an inner screen goes to Talk); from Talk it leaves the app. */
+    @Deprecated("the callback that replaces it needs Android 13")
+    override fun onBackPressed() = web.evaluateJavascript("window.irisBack?.()") { if (it != "true") super.onBackPressed() }
+
     /** onResume follows the permission dialog and starts the service. */
     @SuppressLint("BatteryLife")    // Samsung puts idle apps to sleep; this is the system's own "let it run" question
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        val p = askedFor
+        askedFor = null
+        if (p != null && p in permissions && !has(p) && !shouldShowRequestPermissionRationale(p))
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         if (CAMERA in permissions && has(CAMERA)) TalkService.running?.setCamera(true)
-        if (RECORD_AUDIO in permissions && !getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName))
+        if (RECORD_AUDIO in permissions && has(RECORD_AUDIO) && !getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName))
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
     }
 }
