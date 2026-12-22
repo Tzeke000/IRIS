@@ -5,7 +5,7 @@ import BrainPanel, { type BrainEdge, type BrainNode } from "./components/BrainPa
 import DebugPanel from "./components/DebugPanel";
 import { chatText } from "./chatText";
 import { EarIcon, EarSlashIcon } from "@phosphor-icons/react";
-import { type HearSounds, soundsHint, soundsLabel } from "./hearSounds";
+import { type HearSounds, soundsHint, soundsState } from "./hearSounds";
 import LiveWords from "./components/LiveWords";
 import { StatusCorner, StatusTopBar, useStatusBoard } from "./components/StatusBoard";
 import ServerPanel from "./components/ServerPanel";
@@ -1803,7 +1803,7 @@ export default function App() {
           {sounds && (
             <button type="button" data-iris="sounds" className={`iris-ib word ${sounds.on && !inputMuted ? "lit" : ""}`} onClick={() => void toggleSounds()}
               role="switch" aria-checked={sounds.on} aria-label="Hear sounds" title={soundsHint(sounds.on, inputMuted)} disabled={!online}>
-              {sounds.on ? <EarIcon size={18} /> : <EarSlashIcon size={18} />}{soundsLabel(sounds.on, inputMuted)}
+              {sounds.on ? <EarIcon size={18} /> : <EarSlashIcon size={18} />}Hear sounds: {soundsState(sounds.on, inputMuted)}
             </button>
           )}
           <button type="button" data-iris="voice" className={`iris-ib ${Boolean(tts?.enabled) ? "" : "off"}`} onClick={() => void toggleTts()}

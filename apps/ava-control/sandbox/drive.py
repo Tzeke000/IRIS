@@ -109,17 +109,17 @@ def s_sounds(pg):
     got.append(b.inner_text())
     shot("off")
     b.click()
-    wait(lambda: b.inner_text() != "Sounds off", 10)
+    wait(lambda: b.inner_text() != "Hear sounds: off", 10)
     got += [b.inner_text(), get("/_ctl")["sounds"]]
     shot("on")
     pg.get_by_role("button", name="Mute the mic").click()
-    wait(lambda: b.inner_text() != "Sounds on", 10)
+    wait(lambda: b.inner_text() != "Hear sounds: on", 10)
     got.append(b.inner_text())
     shot("muted")
     get("/_ctl?sounds=off")                 # flipped on the phone
-    wait(lambda: b.inner_text() == "Sounds off", 20)
+    wait(lambda: b.inner_text() == "Hear sounds: off", 20)
     got.append(b.inner_text())
-    return got == [0, "Sounds off", "Sounds on", "on", "Sounds muted", "Sounds off"], got
+    return got == [0, "Hear sounds: off", "Hear sounds: on", "on", "Hear sounds: on, muted", "Hear sounds: off"], got
 
 
 def main():

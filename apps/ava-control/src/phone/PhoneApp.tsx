@@ -11,7 +11,7 @@ import OrbCanvas from "../components/OrbCanvas";
 import type { OrbState } from "../components/orbShared";
 import { type Board, Dot, StatusTopBar } from "../components/StatusBoard";
 import { CUBE_MORPH_ENABLED, deriveOrbEmotion, deriveOrbSleep, deriveOrbState, LOOKUP_GAZE, lookupPending } from "../orbDerive";
-import { type HearSounds, soundsHint, soundsLabel } from "../hearSounds";
+import { type HearSounds, soundsHint, soundsState } from "../hearSounds";
 import { useRenderActivity } from "../renderGate";
 
 const BrainPanel = lazy(() => import("../components/BrainPanel"));      // its 3D engine loads when the tab is first opened
@@ -268,7 +268,7 @@ function SoundsSwitch({ live, sounds }: Phone) {
   return (
     <button type="button" className={`ph-side${on && live.mic ? " ph-on" : ""}`} role="switch" aria-checked={on} aria-label="Hear sounds" aria-description={soundsHint(on, !live.mic)}
       disabled={live.state === "offline" || (asked !== undefined && asked !== on)} onClick={() => { setAsked(!on); phone.hearSounds(!on); }}>
-      <Icon size={24} weight={on && live.mic ? "fill" : "regular"} />{soundsLabel(on, !live.mic)}
+      <Icon size={24} weight={on && live.mic ? "fill" : "regular"} /><span>Hear sounds<br />{soundsState(on, !live.mic)}</span>
     </button>
   );
 }

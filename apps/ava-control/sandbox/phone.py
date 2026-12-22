@@ -255,9 +255,9 @@ def s_sounds(pg):
     got = [b.inner_text()]
     b.click()
     asked, waiting = pg.evaluate("CALLS.filter((c) => c[0] === 'sounds')"), b.is_disabled()
-    for change, says in (("F.sounds = {...F.sounds, on: true}", "Sounds on"), ("L.mic = false; L.state = 'muted'", "Sounds muted")):
+    for change, says in (("F.sounds = {...F.sounds, on: true}", "sounds\non"), ("L.mic = false; L.state = 'muted'", "on, muted")):
         pg.evaluate(change)
-        b.filter(has_text=says).wait_for()
+        pg.wait_for_function("(s) => document.querySelector('[aria-label=\"Hear sounds\"]').innerText.endsWith(s)", arg=says)
         got.append(b.inner_text())
     pg.evaluate("L.mic = true; L.state = 'listening'")
     fits, bad = reachable(pg)
@@ -266,7 +266,7 @@ def s_sounds(pg):
     pg.evaluate("F.failing = ['sounds']")
     b.wait_for(state="detached")
     gone = b.count() + pg.get_by_text("Sounds I heard").count() + pg.locator(".ph-problem").count() == 0
-    return (got == ["Sounds off", "Sounds on", "Sounds muted"] and asked == [["sounds", True]] and waiting and fits and gone
+    return (got == ["Hear sounds\noff", "Hear sounds\non", "Hear sounds\non, muted"] and asked == [["sounds", True]] and waiting and fits and gone
             and len(rows) == 5 and rows[0].startswith("Knock")), (got, asked, waiting, bad, rows, gone)
 
 
