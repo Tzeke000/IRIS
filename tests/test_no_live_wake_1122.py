@@ -10,7 +10,8 @@ LIVE = Path(os.path.expanduser("~/IRIS/state/iris_llm"))
 
 
 def _live():
-    return set(os.listdir(LIVE)) if LIVE.is_dir() else set()
+    """Test requests in the live dir (real ones may arrive while this runs: that is not a leak)."""
+    return {p.name for p in LIVE.glob("*.json") if "hfleet" in p.read_text(errors="replace")}
 
 
 def test_submit_in_process_and_in_subprocess_stays_in_tmp(_isolate_shared_state):

@@ -6,6 +6,7 @@ Found 10-31: run from ~/IRIS (the live tree), test_host_event_dualwrite's checkp
 bind their paths to the repo root at first use, so every test gets them re-bound to its own tmp dir."""
 from __future__ import annotations
 
+import builtins
 import sys
 from pathlib import Path
 
@@ -14,6 +15,16 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.append(str(ROOT))
+
+
+_PRINT = builtins.print
+
+
+@pytest.fixture(autouse=True)
+def _real_print(monkeypatch):
+    """Importing iris_runtime swaps builtins.print for a stderr writer (MCP stdio safety): every later test that reads
+    a tool's stdout went red, depending on the order. Each test starts with the real one."""
+    monkeypatch.setattr(builtins, "print", _PRINT)
 
 
 @pytest.fixture(autouse=True)

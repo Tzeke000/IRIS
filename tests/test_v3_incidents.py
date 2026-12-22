@@ -21,15 +21,6 @@ if str(ROOT) not in sys.path:
 from brain import iris_events  # noqa: E402
 
 
-@pytest.fixture(autouse=True)
-def _real_print(monkeypatch):
-    """iris_runtime (imported by other tests) swaps builtins.print for a stderr writer for the whole
-    session (MCP stdio safety); these tests read the CLI's stdout, so restore the real print here."""
-    import builtins
-    rt = sys.modules.get("iris_runtime")
-    if rt is not None and getattr(rt, "_real_print", None):
-        monkeypatch.setattr(builtins, "print", rt._real_print)
-
 SECRET_ENV = "s3cr3t-Value-XYZ123"
 SECRET_JSON = "9876543210123"
 FAKE_LAN_IP = ".".join(["192", "168", "250", "9"])   # built at runtime: the guard blocks literals
