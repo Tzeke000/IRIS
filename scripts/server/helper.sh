@@ -69,7 +69,8 @@ case "$TIMEOUT" in *h) TIMEOUT=$(( ${TIMEOUT%h} * 3600 ));; *m) TIMEOUT=$(( ${TI
 [[ "$MEM" =~ ^[0-9]+(\.[0-9]+)?[GT]$ ]] || { echo "helper: --mem '$MEM' refused — use e.g. 16G (a helper needs ≥1G)" >&2; exit 2; }
 # 11-27/11-28: fix9cmain + powers9e were OOM-killed at a 12G cap the moment an mp suite (server + 2 bots) ran in their cgroup.
 # A brief that may run mp suites gets ≥18G, whatever --mem said.
-grep -qE 'vr\.sh mp|mp/[a-z]|[a-z]mp\b' "$PROMPT_FILE" && [[ "$MEM" =~ ^([0-9]+)G$ ]] && (( BASH_REMATCH[1] < 18 )) && { echo "helper: brief runs mp suites ⇒ --mem $MEM raised to 18G" >&2; MEM=18G; }
+# 12-22: plain words ("bump", "stamp") are not suites.
+grep -qP 'vr\.sh mp|mp/[a-z]|\b(?!(?:bu|sta|timesta|ju|du|cla|te|la|ra|ca|co|sta|sti|pu|lu|a|da|swa)mp\b)[a-z0-9]+mp\b' "$PROMPT_FILE" && [[ "$MEM" =~ ^([0-9]+)G$ ]] && (( BASH_REMATCH[1] < 18 )) && { echo "helper: brief runs mp suites ⇒ --mem $MEM raised to 18G" >&2; MEM=18G; }
 OUT="$ROOT/state/helpers"; mkdir -p "$OUT"
 # 11-22 MECHANICAL SKILLS: the "load these first" block goes ON TOP of the brief (selection reads the brief + --cwd).
 if ! "$PY" "$ROOT/scripts/server/helper_skills.py" block "$PROMPT_FILE" --cwd "$CWD" --extra "$XSKILLS" \
