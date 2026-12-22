@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 app = FastAPI()
 C = {"chat": "ok", "cam": "on"}
-CHAT, OPENS = [], [0]
+CHAT, OPENS, REFUSED = [], [0], [0]
 GIF = base64.b64decode("R0lGODdhAQABAIAAAP///////ywAAAAAAQABAAACAkQBADs=")   # any image will do
 
 
@@ -18,6 +18,7 @@ async def faults(req: Request, nxt):
         while C.get("hang") == "1":
             await asyncio.sleep(0.2)
         if C.get("down") == "1":
+            REFUSED[0] += req.url.path == "/api/v1/health"
             return JSONResponse({}, 503)
     return await nxt(req)
 
@@ -30,7 +31,7 @@ async def ctl(req: Request):
 
 @app.get("/_log")
 async def log():
-    return {"chat": CHAT, "mjpeg_opens": OPENS[0]}
+    return {"chat": CHAT, "mjpeg_opens": OPENS[0], "refused": REFUSED[0]}
 
 
 @app.get("/api/v1/health")

@@ -25,6 +25,12 @@ def status(pg):
     return pg.evaluate("document.querySelector('.op-status-text')?.textContent || ''")
 
 
+def wait(cond, secs):
+    t0 = time.time()
+    while not cond() and time.time() - t0 < secs:
+        time.sleep(0.5)
+
+
 def s_drop(pg):
     """Tauri 2 says 'drag-drop', not 'drop': the overlay stayed up forever and the file never reached me."""
     pos = "{position:{x:1,y:1},paths:['D:/x.txt']}"
@@ -61,10 +67,11 @@ def s_camcut(pg):
     """A restart too short to count as offline left the last camera frame on screen as if it were live."""
     before = get("/_log")["mjpeg_opens"]
     get("/_ctl?cam=cut&down=1")
-    time.sleep(7)
+    wait(lambda: get("/_log")["refused"], 25)       # one failed poll, however slow this machine draws
     get("/_ctl?cam=on&down=0")
-    time.sleep(7)
-    return get("/_log")["mjpeg_opens"] > before, {"stream_reopened": get("/_log")["mjpeg_opens"] - before}
+    wait(lambda: get("/_log")["mjpeg_opens"] > before, 25)
+    log = get("/_log")
+    return log["mjpeg_opens"] > before, {"stream_reopened": log["mjpeg_opens"] - before, "failed_polls": log["refused"]}
 
 
 def s_hang(pg):
