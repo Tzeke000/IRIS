@@ -69,11 +69,20 @@ FEEDS = {
 }
 LIVE = {"state": "listening", "amp": 0, "mic": True, "camera": False, "looking": False, "paired": True, "micAllowed": True, "problem": None, "note": None, "seq": 1}
 FAKE = """([live, feeds]) => {
+  if (HIDE) Object.defineProperty(document, 'hidden', { get: () => true });      // software WebGL would eat the whole CPU
+  else {                     // the pictures show the eye as a phone's GPU draws it, not the flat one software GL falls back to
+    localStorage.setItem('iris.perf', '{"activeFps": 1, "idleFps": 1}');       // slow is expected here: keep the sharp eye
+    const set = Storage.prototype.setItem, par = WebGL2RenderingContext.prototype.getParameter;
+    Storage.prototype.setItem = function (k, v) { if (k !== 'iris.cy.tooSlow') set.call(this, k, v); };
+    WebGL2RenderingContext.prototype.getParameter = function (p) { return p === 0x9246 || p === 0x1F01 ? 'phone' : par.call(this, p); };
+  }
   window.L = live; window.F = feeds; window.CALLS = [];
   const fresh = () => { const t = Date.now() / 1000; for (const k of ['board', 'diag', 'services', 'link', 'snapshot']) if (F[k] && !window.FROZEN) F[k].ts = t; };
   setInterval(() => { fresh(); if (!window.FROZEN) L.seq++; }, 1000);
+  const SENT = {};           // like TalkService: only what changed since the last look
+  const feeds_ = (after) => { const out = {}; for (const k in F) { const j = JSON.stringify(F[k]) ?? 'null'; if (after < 0 || SENT[k] !== j) { SENT[k] = j; out[k] = F[k]; } } return JSON.stringify(out); };
   const call = (n) => (...a) => { CALLS.push([n, ...a]); };
-  window.IrisPhone = { poll: () => JSON.stringify(L), feeds: () => JSON.stringify(F), watch: call('watch'), toggleMic: call('mic'), camera: call('camera'),
+  window.IrisPhone = { poll: () => JSON.stringify(L), feeds: feeds_, watch: call('watch'), toggleMic: call('mic'), camera: call('camera'),
     chat: (t) => { CALLS.push(['chat', t]); return L.state !== 'offline'; }, pair: (c) => { CALLS.push(['pair', c]); return c.includes(':'); } };
 }"""
 TABS = ["Talk", "Status", "Console", "Brain", "Debug"]
@@ -166,10 +175,10 @@ def s_stale(pg):
     tab(pg, "Status")
     pg.wait_for_timeout(1500)
     before = pg.locator(".ph-main [data-ok=true]").count()
-    pg.evaluate("FROZEN = true")
-    pg.wait_for_timeout(11500)
+    pg.evaluate("FROZEN = true; { const real = Date.now; Date.now = () => real() + 151e3 }")
+    pg.wait_for_timeout(1500)
     after = pg.locator(".ph-main [data-ok=true]").count()
-    return before > 5 and after <= 1, (before, after)       # diag and services come every 15 s and still count for a while
+    return before > 5 and after == 0, (before, after)
 
 
 def s_micrefused(pg):
@@ -261,15 +270,15 @@ def main():
     ap.add_argument("dist")
     ap.add_argument("--shots", type=pathlib.Path)
     ap.add_argument("names", nargs="*")
-    a = ap.parse_args()
+    a = ap.parse_intermixed_args()
     names = a.names or (list(SHOTS) if a.shots else [k[2:] for k in globals() if k.startswith("s_")])
-    if len(names) > 1:                  # each in its own browser, four at a time
+    if len(names) > 1:                  # each in its own browser, five at a time
         def one(name):
             r = subprocess.run([sys.executable, __file__, a.dist, *(["--shots", str(a.shots)] if a.shots else []), name],
                                capture_output=True, text=True, timeout=90)
             print(r.stdout + r.stderr[-600:], end="", flush=True)
             return r.returncode
-        with ThreadPoolExecutor(4) as ex:
+        with ThreadPoolExecutor(5) as ex:
             return max(ex.map(one, names))
     name, = names
 
@@ -282,10 +291,10 @@ def main():
         br = p.chromium.launch(executable_path=os.environ.get("SANDBOX_CHROME"), args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
 
         pg = br.new_context(viewport=SIZE, device_scale_factor=2.625 if a.shots else 1, is_mobile=True, has_touch=True).new_page()
-        pg.set_default_timeout(5000)
+        pg.set_default_timeout(15000)      # a busy server is slow, not broken
         pg.on("pageerror", lambda e: print("  page error:", e, flush=True))
         live = {**LIVE, **(SHOTS[name] if a.shots else {})}
-        pg.add_init_script(f"({FAKE})({json.dumps([live, FEEDS])})")
+        pg.add_init_script(f"const HIDE = {str(not a.shots).lower()}; ({FAKE})({json.dumps([live, FEEDS])})")
         pg.goto(f"http://127.0.0.1:{srv.server_port}/phone.html")
         pg.wait_for_timeout(800)
         if a.shots:

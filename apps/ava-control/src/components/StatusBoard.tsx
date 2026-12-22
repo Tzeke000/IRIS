@@ -8,7 +8,7 @@
 //   * null / missing / stale  -> GREY with the reason, never green.
 //   * a number that failed     -> "—", never 0.
 //   * the whole board is stale  -> every chip greys (the runtime stopped answering).
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getJson, readBackend } from "../api";
 import { DiagPanel } from "./DiagPanel";
@@ -66,12 +66,14 @@ const fmt = (v: number | null | undefined, d = 0, unit = "") =>
 const rate = (mb: number | null | undefined) =>
   mb === null || mb === undefined ? "—" : mb >= 100 ? `${mb.toFixed(0)}` : mb >= 1 ? mb.toFixed(1) : mb.toFixed(2);
 
-function Chip({ k, v, sub, title, dim }: { k: string; v: string; sub?: string; title?: string; dim?: boolean }) {
+/** `pct` = how full: the phone draws it as a bar (phone.css), the desktop row has no room for one. */
+function Chip({ k, v, sub, title, dim, pct }: { k: string; v: string; sub?: string; title?: string; dim?: boolean; pct?: number | null }) {
   return (
     <div className={`sb-chip${dim ? " sb-dim" : ""}`} title={title} data-iris={`chip:${k.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`}>
       <span className="sb-k">{k}</span>
       <span className="sb-v">{v}</span>
       {sub ? <span className="sb-sub">{sub}</span> : null}
+      {pct != null && <i className="sb-bar" style={{ "--p": Math.min(1, pct / 100) } as CSSProperties} />}
     </div>
   );
 }
@@ -97,13 +99,13 @@ export function StatusTopBar({ sb, mood, moodSub, moodColor }: {
   const left = [
     <Chip key="where" k="Running on" v={where} sub={b?.host.hostname} dim={dim} title={why} />,
     <Chip key="model" k="Model" v={b?.model ?? "—"} dim={dim} title={why ?? "read from the live process's --model flag"} />,
-    <Chip key="cpu" k={b?.host.role === "server" ? "CPU (mine)" : "CPU"} v={fmt(b?.cpu?.percent, 0, "%")}
+    <Chip key="cpu" k={b?.host.role === "server" ? "CPU (mine)" : "CPU"} v={fmt(b?.cpu?.percent, 0, "%")} pct={b?.cpu?.percent}
       sub={b?.cpu ? `${b.cpu.cores} vCPU${b.cpu.temp_c !== null ? ` · ${fmt(b.cpu.temp_c, 0, "°C")}` : ""}` : undefined}
       dim={dim} title={why ?? (b?.host.role === "server" ? "my VM's share of the server" : undefined)} />,
     ...(b?.host.role === "server"
       ? (cpus && cpus.length > 0
         ? cpus.map((c) => (
-          <Chip key={`sock${c.socket}`} k={`Server CPU ${c.socket + 1}`} v={fmt(c.percent, 0, "%")}
+          <Chip key={`sock${c.socket}`} k={`Server CPU ${c.socket + 1}`} v={fmt(c.percent, 0, "%")} pct={c.percent}
             sub={`${c.temp_c !== null ? fmt(c.temp_c, 0, "°C") : "temp —"}${c.threads ? ` · ${c.threads} thr` : ""}`}
             dim={dim} title={why ?? "physical Xeon on the R740 (read from the Proxmox host)"} />))
         : [<Chip key="sockna" k="Server CPUs" v="—" dim title={b?.host_cpus_error ?? "no reading from the Proxmox host"} />])
@@ -113,11 +115,11 @@ export function StatusTopBar({ sb, mood, moodSub, moodColor }: {
   const disks = b?.disk ? (b.disk.all?.length ? b.disk.all : [b.disk]) : [];
   const tb = (gb: number) => (gb >= 1000 ? `${fmt(gb / 1024, 1)} TB` : `${fmt(gb, 0)} GB`);
   const right = [
-    <Chip key="ram" k="RAM" v={b?.ram ? `${fmt(b.ram.used_gb, 1)}/${fmt(b.ram.total_gb, 0)} GB` : "—"} dim={dim} title={why} />,
-    <Chip key="gpu" k="GPU" v={g ? `${fmt(g.util_pct, 0, "%")} busy` : "—"}
+    <Chip key="ram" k="RAM" pct={b?.ram?.percent} v={b?.ram ? `${fmt(b.ram.used_gb, 1)}/${fmt(b.ram.total_gb, 0)} GB` : "—"} dim={dim} title={why} />,
+    <Chip key="gpu" k="GPU" pct={g?.util_pct} v={g ? `${fmt(g.util_pct, 0, "%")} busy` : "—"}
       sub={g ? `VRAM ${fmt(g.mem_used_mb / 1024, 1)}/${fmt(g.mem_total_mb / 1024, 0)} GB · ${fmt(g.temp_c, 0, "°C")}` : undefined}
       dim={dim} title={why ?? g?.name} />,
-    <Chip key="ssd" k="Storage" v={disks.length ? `${tb(disks.reduce((a, d) => a + d.used_gb, 0))}/${tb(disks.reduce((a, d) => a + d.total_gb, 0))}` : "—"}
+    <Chip key="ssd" k="Storage" pct={disks.length ? 100 * disks.reduce((a, d) => a + d.used_gb, 0) / disks.reduce((a, d) => a + d.total_gb, 0) : null} v={disks.length ? `${tb(disks.reduce((a, d) => a + d.used_gb, 0))}/${tb(disks.reduce((a, d) => a + d.total_gb, 0))}` : "—"}
       sub={b?.disk ? `${disks.length} drive${disks.length === 1 ? "" : "s"} · R ${rate(b.disk.read_mb_s)} · W ${rate(b.disk.write_mb_s)} MB/s` : undefined}
       dim={dim} title={why ?? disks.map((d) => `${d.path}: ${fmt(d.used_gb, 0)}/${fmt(d.total_gb, 0)} GB (${fmt(d.percent, 0, "%")})`).join("\n")} />,
     <Chip key="net" k="Network" v={b?.net ? `↓${rate(b.net.rx_mbps)} ↑${rate(b.net.tx_mbps)}` : "—"} sub={b?.net ? `Mb/s · ${b.net.iface ?? "?"}` : undefined} dim={dim} title={why} />,
@@ -132,7 +134,7 @@ export function StatusTopBar({ sb, mood, moodSub, moodColor }: {
 }
 
 export const Dot = ({ ok }: { ok: boolean | null | undefined }) => (
-  <span className="sb-dot" style={{ background: ok === true ? "#3ee68f" : ok === false ? "#e5534b" : "#556" }} />
+  <span className="sb-dot" data-ok={String(ok ?? null)} style={{ background: ok === true ? "#3ee68f" : ok === false ? "#e5534b" : "#556" }} />
 );
 const ago = (s?: number | null) => (s === undefined || s === null ? "" : s < 90 ? `${Math.round(s)}s ago` : `${Math.round(s / 60)} min ago`);
 

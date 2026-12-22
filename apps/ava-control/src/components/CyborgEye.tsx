@@ -69,8 +69,9 @@ function CyborgEyeInner(props: CyborgEyeProps) {
     } catch { /* unknown */ }
     const software = /llvmpipe|swiftshader|softpipe|software|basic render/i.test(rendererName);
     let quality: "high" | "low" = software || DBG.includes("low") ? "low" : "high";
-    const dpr = quality === "high" ? Math.min(window.devicePixelRatio, 1.25) : 1;   // the canvas is 2.5× the eye: keep the pixel count sane
     const CS = Math.round(size * CANVAS_K);
+    // the canvas is 2.5× the eye: keep the pixel count sane, but let a small eye (the phone) be as sharp as its screen
+    const dpr = quality === "high" ? Math.min(window.devicePixelRatio, Math.max(1.25, 800 / CS)) : 1;
     renderer.setSize(CS, CS);
     renderer.setPixelRatio(dpr);
     renderer.setClearColor(0x000000, 0);
