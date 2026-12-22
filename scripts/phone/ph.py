@@ -21,6 +21,7 @@ start + no u2 connect per call). Every command returns a string; a failed check 
   tiktok_stats [N]         newest N posts: views/likes/comments/shares, saved + change since last run
   tiktok_comments [N]      comments on the newest N posts (NEW = not seen last run); replies only after Zeke OKs them
   tiktok_reply "POST WORDS" "COMMENT WORDS" "REPLY"   reply to one comment (only replies Zeke OK'd)
+  tiktok_story VIDEO       post a vertical clip as a story, with its own sound (only with Zeke's OK)
   tiktok_post "CAPTION WORDS"  post the first draft IF its caption contains those words (only with Zeke's OK)
 """
 import os, sys, re, json, html, time, subprocess, urllib.parse, uiautomator2 as u2
