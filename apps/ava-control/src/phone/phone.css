@@ -49,7 +49,9 @@
 .ph .ph-mute { flex: 1; min-height: 64px; font-size: 1.3rem; font-weight: 600; background: var(--ceramic); color: #10141a; box-shadow: inset 0 1px 0 #fff, inset 0 -2px 0 #0000001f; }
 .ph .ph-mute.ph-on { background: #101318; color: var(--text); box-shadow: inset 0 0 0 2px var(--accent); }
 .ph .ph-on svg { color: var(--accent); }
-.ph .ph-camera { flex: none; flex-direction: column; gap: 2px; width: 104px; font-size: 0.85rem; line-height: 1.1; background: var(--plate); box-shadow: var(--edge); }
+.ph .ph-side { flex: none; flex-direction: column; gap: 2px; width: 92px; font-size: 0.85rem; line-height: 1.1; background: var(--plate); box-shadow: var(--edge); }
+.ph .ph-side.ph-on { background: #101318; font-weight: 600; box-shadow: inset 0 0 0 2px var(--accent); }
+.ph .ph-side:disabled { opacity: 0.5; }
 .ph .ph-camera[aria-checked="true"] { background: var(--warn); color: #10141a; font-weight: 600; box-shadow: none; }
 .ph nav { flex: 1; display: grid; grid-template-columns: repeat(5, 1fr); }
 .ph nav button { flex-direction: column; gap: 2px; min-width: 48px; min-height: 56px; background: none; color: var(--muted); font-size: 0.82rem; line-height: 1.1; }
@@ -67,6 +69,9 @@
 .ph-lights:has(.ph-off) { box-shadow: inset 0 1px 0 #ffffff3d, inset 0 0 0 1px #a8483f; }
 .ph-lights span { min-width: 0; overflow-wrap: anywhere; }
 .ph-lights small { display: block; color: var(--muted); font-size: 0.88rem; }
+.ph-sounds { list-style: none; margin: 8px 0 0; padding: 8px 14px; border-radius: var(--r); background: var(--plate); box-shadow: var(--edge); }
+.ph-sounds li { display: flex; justify-content: space-between; gap: 14px; padding: 5px 0; }
+.ph-sounds time { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ph .sb-top { grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 0; }
 .ph .sb-side { display: contents; }
 .ph .sb-chip, .ph .sb-mood { justify-content: flex-start; min-width: 0; padding: 10px 14px 14px; border: 0; border-radius: var(--r); background: var(--plate); box-shadow: var(--edge); text-align: left; align-items: stretch; }

@@ -1882,6 +1882,8 @@ body,
 .iris-ib:hover { background: #1b1e25; }
 .iris-ib:active { transform: scale(0.96); }
 .iris-ib:focus-visible { outline: 2px solid rgb(var(--orb-rgb) / 0.8); outline-offset: 2px; }
+.iris-ib.word { width: auto; grid-auto-flow: column; gap: 6px; padding: 0 10px; font: inherit; font-size: 12px; }
+.iris-ib.lit { background: rgb(var(--orb-rgb) / 0.22); border-color: rgb(var(--orb-rgb) / 0.8); }
 .iris-ib.off { color: #e08a7a; }
 .iris-ib.power { color: var(--iris-dim); background: transparent; border-color: transparent; }
 .iris-ib.power:hover { color: #e08a7a; background: #e08a7a14; }

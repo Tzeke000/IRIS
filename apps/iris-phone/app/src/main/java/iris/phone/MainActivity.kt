@@ -103,6 +103,9 @@ class MainActivity : Activity() {
         fun chat(text: String) = TalkService.running?.sendChat(text) == true
 
         @JavascriptInterface
+        fun hearSounds(on: Boolean) { TalkService.running?.hearSounds(on) }
+
+        @JavascriptInterface
         fun pair(code: String): Boolean {
             if (!Regex("[^/\\s]+:\\d+/\\S+").matches(code)) return false
             prefs.edit().putString("code", code).commit()

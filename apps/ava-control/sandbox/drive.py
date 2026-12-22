@@ -94,6 +94,34 @@ def s_badreply(pg):
     return "retrying" in during and status(pg) != "", {"during": during, "after": status(pg)}
 
 
+def s_sounds(pg):
+    """Hear sounds, beside the mute button: absent without the route, never 'on' while muted, follows the phone's switch."""
+    b = pg.get_by_role("switch", name="Hear sounds")
+
+    def shot(name):
+        if os.environ.get("SHOTS"):
+            pg.mouse.move(0, 400)
+            pg.screenshot(path=f"{os.environ['SHOTS']}/desktop_{name}.png", clip={"x": 640, "y": 0, "width": 640, "height": 90}, timeout=60000)
+    got = [b.count()]
+    shot("noroute")
+    get("/_ctl?sounds=off")
+    wait(b.count, 20)
+    got.append(b.inner_text())
+    shot("off")
+    b.click()
+    wait(lambda: b.inner_text() != "Sounds off", 10)
+    got += [b.inner_text(), get("/_ctl")["sounds"]]
+    shot("on")
+    pg.get_by_role("button", name="Mute the mic").click()
+    wait(lambda: b.inner_text() != "Sounds on", 10)
+    got.append(b.inner_text())
+    shot("muted")
+    get("/_ctl?sounds=off")                 # flipped on the phone
+    wait(lambda: b.inner_text() == "Sounds off", 20)
+    got.append(b.inner_text())
+    return got == [0, "Sounds off", "Sounds on", "on", "Sounds muted", "Sounds off"], got
+
+
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))      # so a timeout still stops the mock below
     dist = f"{WORK}/{PORT}"

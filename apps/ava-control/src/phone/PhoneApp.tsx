@@ -2,7 +2,7 @@
 // (apps/iris-phone TalkService.kt); this page only shows its state and passes taps on. The eye, the brain, the debug
 // panel and the numbers are the desktop app's own code, fed by the same routes (relayed by the gateway).
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDownIcon, BrainIcon, BugIcon, CameraIcon, CameraSlashIcon, ChatCircleIcon, MicrophoneIcon, MicrophoneSlashIcon, PaperPlaneRightIcon, PulseIcon, TerminalWindowIcon } from "@phosphor-icons/react";
+import { ArrowDownIcon, BrainIcon, BugIcon, CameraIcon, CameraSlashIcon, ChatCircleIcon, EarIcon, EarSlashIcon, MicrophoneIcon, MicrophoneSlashIcon, PaperPlaneRightIcon, PulseIcon, TerminalWindowIcon } from "@phosphor-icons/react";
 import { chatText, type Line } from "../chatText";
 import Boundary from "../components/Boundary";
 import type { BrainEdge, BrainNode } from "../components/BrainPanel";
@@ -11,6 +11,7 @@ import OrbCanvas from "../components/OrbCanvas";
 import type { OrbState } from "../components/orbShared";
 import { type Board, Dot, StatusTopBar } from "../components/StatusBoard";
 import { CUBE_MORPH_ENABLED, deriveOrbEmotion, deriveOrbSleep, deriveOrbState, LOOKUP_GAZE, lookupPending } from "../orbDerive";
+import { type HearSounds, soundsHint, soundsLabel } from "../hearSounds";
 import { useRenderActivity } from "../renderGate";
 
 const BrainPanel = lazy(() => import("../components/BrainPanel"));      // its 3D engine loads when the tab is first opened
@@ -26,20 +27,20 @@ type Diag = { dns: boolean; internet: boolean; has_ip: boolean; gateway: boolean
 type Feeds = {
   snapshot?: Rec; history?: Msg[]; board?: Board; diag?: Diag; services?: { units: Record<string, string> }; link?: { ms?: number };
   console?: { text: string }; brain?: { nodes: BrainNode[]; edges: BrainEdge[] }; active?: { active_nodes: BrainNode[] };
-  tools?: { tools: { name: string }[] }; debug?: string; failing?: string[];
+  tools?: { tools: { name: string }[] }; debug?: string; sounds?: HearSounds; failing?: string[];
 };
 declare global {
   interface Window {
     IrisPhone: {
       poll(): string; feeds(after: number): string; watch(names: string): void; toggleMic(): void;
-      camera(on: boolean): void; chat(text: string): boolean; pair(code: string): boolean;
+      camera(on: boolean): void; chat(text: string): boolean; hearSounds(on: boolean): void; pair(code: string): boolean;
     };
     irisBack(): boolean;
   }
 }
 const phone = window.IrisPhone;
 const LABEL = { offline: "Offline, reconnecting", muted: "Muted", listening: "Listening", thinking: "Thinking", speaking: "Speaking" };
-/** The tabs, and the feeds each one needs: a closed tab costs nothing. */
+/** The tabs, and the feeds each one needs: a closed tab costs nothing. The buttons under every tab need "sounds". */
 const TABS = {
   Talk: { icon: ChatCircleIcon, feeds: "snapshot,history" },
   Status: { icon: PulseIcon, feeds: "snapshot,board,diag,services,link" },
@@ -78,7 +79,9 @@ function usePhone() {
   /** May this feed be shown as true right now? `s` = how old it may be, for the ones that always keep coming. */
   const fresh = (name: keyof Feeds, s = Infinity) =>
     live.state !== "offline" && !feeds.failing?.includes(name) && Date.now() - (at.current[name] ?? 0) < s * 1000;
-  return { live, feeds, fresh, events };
+  // a server or gateway from before the switch: nothing to show, nothing to press
+  const sounds = feeds.failing?.includes("sounds") ? undefined : feeds.sounds;
+  return { live, feeds, fresh, events, sounds };
 }
 type Phone = ReturnType<typeof usePhone>;
 
@@ -224,6 +227,7 @@ function Status({ onPair, ...p }: Phone & { onPair: () => void }) {
       <h1><Dot ok={off.length ? false : unknown ? null : true} />{off.length ? `${off.length} not working` : unknown ? "Nothing broken that I can see" : "Everything is on"}</h1>
       <p className="ph-quiet">{[`${every.filter((l) => l.ok).length} on`, `${off.length} off`, paused && `${paused} paused`, unknown && `${unknown} unknown`].filter(Boolean).join(", ")}</p>
       {off.length > 0 && list("Off", off)}
+      <Sounds {...p} />
       {Object.entries(groups).map(([name, all]) => list(name, [null, true].flatMap((ok) => all.filter((l) => l.ok === ok))))}
       <section>
         <h2>Load</h2>
@@ -234,6 +238,38 @@ function Status({ onPair, ...p }: Phone & { onPair: () => void }) {
         <button type="button" className="ph-plain" onClick={onPair}>Pair again</button>
       </section>
     </div>
+  );
+}
+
+const clock = (ts: number) => {
+  const d = new Date(ts * 1000), at = d.toTimeString().slice(0, 5);
+  return d.toDateString() === new Date().toDateString() ? at : `${d.toLocaleDateString("en", { weekday: "short" })} ${at}`;
+};
+
+function Sounds({ live, sounds }: Phone) {
+  if (!sounds) return null;
+  return (
+    <section>
+      <h2>Sounds I heard</h2>
+      <p className="ph-quiet">{soundsHint(sounds.on, !live.mic)}</p>
+      {sounds.sounds.length > 0 && <ul className="ph-sounds">{sounds.sounds.map(([ts, what]) => <li key={ts}><span>{what}</span><time>{clock(ts)}</time></li>).reverse()}</ul>}
+    </section>
+  );
+}
+
+function SoundsSwitch({ live, sounds }: Phone) {
+  const [asked, setAsked] = useState<boolean>();         // tapped; the server has not said yes yet
+  useEffect(() => {
+    const id = setTimeout(() => setAsked(undefined), 3000);
+    return () => clearTimeout(id);
+  }, [asked]);
+  if (!sounds) return null;
+  const { on } = sounds, Icon = on ? EarIcon : EarSlashIcon;
+  return (
+    <button type="button" className={`ph-side${on && live.mic ? " ph-on" : ""}`} role="switch" aria-checked={on} aria-label="Hear sounds" aria-description={soundsHint(on, !live.mic)}
+      disabled={live.state === "offline" || (asked !== undefined && asked !== on)} onClick={() => { setAsked(!on); phone.hearSounds(!on); }}>
+      <Icon size={24} weight={on && live.mic ? "fill" : "regular"} />{soundsLabel(on, !live.mic)}
+    </button>
   );
 }
 
@@ -301,7 +337,7 @@ export default function PhoneApp() {
   const [tab, setTab] = useState<Tab>("Talk");
   const [pairing, setPairing] = useState(false);
   const home = useCallback(() => { setPairing(false); setTab("Talk"); }, []);
-  useEffect(() => phone.watch(TABS[tab].feeds), [tab]);
+  useEffect(() => phone.watch(`${TABS[tab].feeds},sounds`), [tab]);
   useEffect(() => {
     window.irisBack = () => {              // Android's Back button: true = used here, false = leave the app
       if (!live.paired || (tab === "Talk" && !pairing)) return false;
@@ -327,7 +363,8 @@ export default function PhoneApp() {
           <button type="button" className={`ph-mute${live.mic ? " ph-on" : ""}`} onClick={() => phone.toggleMic()}>
             {live.mic ? <MicrophoneIcon size={26} weight="fill" /> : <MicrophoneSlashIcon size={26} />}{live.mic ? "Mute" : "Unmute"}
           </button>
-          <button type="button" className="ph-camera" role="switch" aria-checked={live.camera} aria-label="Iris can use the camera" onClick={() => phone.camera(!live.camera)}>
+          <SoundsSwitch {...p} />
+          <button type="button" className="ph-side ph-camera" role="switch" aria-checked={live.camera} aria-label="Iris can use the camera" onClick={() => phone.camera(!live.camera)}>
             {live.camera ? <CameraIcon size={24} weight="fill" /> : <CameraSlashIcon size={24} />}{live.camera ? "Camera on" : "Camera off"}
           </button>
         </div>

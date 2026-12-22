@@ -24,12 +24,16 @@ the bottom of Status. Everything a tab shows is a feed that the gateway reads fo
 | Feed | From | Every |
 |---|---|---|
 | `snapshot`, `history`, `board` | my runtime | 2 s |
+| `sounds` (every tab) | my runtime: the Hear sounds switch and the last ten sounds | 2 s |
 | `active`, `debug`, `brain`, `tools` | my runtime | 3 s, 10 s, 60 s, 10 min |
 | `diag` | the diagnostics page (internet, router, Discord) | 15 s |
 | `services` | `systemctl --user show` of the enabled `iris-*` units | 10 s |
 | `console` | `tmux capture-pane` of my live session, secrets replaced by `[hidden]` here, before it leaves the server | 1 s |
 | `link` | ping and pong with the phone, in ms | 2 s |
 | `failing` | the watched feeds that could not be read just now | on change |
+
+The buttons under every tab: mute, Hear sounds, camera. Hear sounds is the one setting of mine the phone can change
+(`{"t":"hear_sounds"}`); it counts for the desk mic too. A server or gateway without it shows no button.
 
 The console takes no input. Not on the phone, because the phone never makes those calls: the desktop's API call log, its
 last chat reply, and the fetch button (the export refreshes by itself).

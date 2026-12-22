@@ -223,6 +223,9 @@ class TalkService : LifecycleService() {
         return connected && send("chat", "text" to text)
     }
 
+    /** Kept on the server, also for the desk mic: the "sounds" feed says what it is now. */
+    fun hearSounds(on: Boolean) = send("hear_sounds", "on" to on)
+
     fun sendWatch() { send("watch", "what" to JSONArray(watching)) }
 
     // ---- my ears: open for as long as he is unmuted, also while I speak ----
