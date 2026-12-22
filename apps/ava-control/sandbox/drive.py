@@ -12,7 +12,7 @@ TAURI = """window.__EV={}; window.__CB={}; let n=1;
 window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main',windowLabel:'main'}},
  transformCallback:f=>{const i=n++; window.__CB[i]=f; return i}, unregisterCallback:()=>{},
  invoke:async(c,a)=>{ if(c==='plugin:event|listen'){(window.__EV[a.event]??=[]).push(a.handler); return a.handler}
-  if(c.endsWith('is_visible')) return true; if(c==='server_reach') return '{}'; return false}};
+  if(c.endsWith('is_visible')) return !window.__hidden; if(c==='server_reach') return '{}'; return false}};
 window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};
 window.__emit=(e,p)=>(window.__EV[e]||[]).forEach(i=>window.__CB[i]({event:e,id:i,payload:p}))"""
 
@@ -67,6 +67,16 @@ def s_camcut(pg):
     return get("/_log")["mjpeg_opens"] > before, {"stream_reopened": get("/_log")["mjpeg_opens"] - before}
 
 
+def s_hang(pg):
+    """A backend that accepts but never answers kept 'here' and the old numbers on screen."""
+    pg.evaluate("(()=>{const d=Date.now; Date.now=()=>d()+130000})()")      # past the app's 120 s 'connecting' window
+    get("/_ctl?hang=1")
+    t0 = time.time()
+    while time.time() - t0 < 30 and status(pg).startswith("here"):
+        time.sleep(1)
+    return not status(pg).startswith("here"), {"after_s": round(time.time() - t0), "status": status(pg)}
+
+
 def main():
     dist = f"{WORK}/{PORT}"
     shutil.copytree(f"{WORK}/dist", dist)
@@ -79,6 +89,8 @@ def main():
             br = p.chromium.launch(executable_path=CHROME, headless=True, args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
             pg = br.new_page(viewport={"width": 1280, "height": 800})
             pg.add_init_script(TAURI)
+            if NAME in ("hang", "badreply"):    # software WebGL needs ~30 s per eye rebuild: pause the drawing here
+                pg.add_init_script("window.__hidden=true")
             for _ in range(60):
                 try:
                     if pg.url == "about:blank" or not status(pg):

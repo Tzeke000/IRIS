@@ -69,8 +69,9 @@ function emitLog(method: string, path: string, status: number, rawBody: string):
   });
 }
 
-export async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, { method: "GET", headers: authHeaders() });
+/** Every GET gives up in the end: a backend that accepts but never answers must become an error, not an endless wait. */
+export async function getJson<T>(path: string, timeoutMs = 60_000): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, { method: "GET", headers: authHeaders(), signal: AbortSignal.timeout(timeoutMs) });
   const txt = await res.text();
   emitLog("GET", path, res.status, txt);
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);

@@ -651,8 +651,8 @@ export default function App() {
   const refreshSnapshotOnly = useCallback(async () => {
     setPollErr("");
     try {
-      await getJson<{ ok?: boolean }>("/api/v1/health");
-      const s = await getJson<Snapshot>("/api/v1/snapshot");
+      await getJson<{ ok?: boolean }>("/api/v1/health", 8000);
+      const s = await getJson<Snapshot>("/api/v1/snapshot", 8000);
       setSnap(s);
       setLastSnapshotRaw(s);
       try {
