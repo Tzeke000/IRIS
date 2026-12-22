@@ -191,3 +191,31 @@ def test_a_session_that_switched_mics_is_not_phone_audio(monkeypatch):
     port["mic"] = 1
     s._switch()
     assert not s.phone_only
+
+
+# ---- between his barge and the turn that answers it the gate opens for a moment: no plain listen may start there
+def test_no_listen_opens_between_a_barge_and_its_turn(monkeypatch):
+    calls = []
+
+    def daemon(cmd, args=None, timeout=0):
+        calls.append(cmd)
+        if cmd == "bargein_watch" and calls.count(cmd) == 1:
+            return json.dumps({"ok": True, "result": "[barge-in] [cut mid-sentence] wait"})
+        time.sleep(0.05)
+        return json.dumps({"ok": True, "result": "[bargein_watch] no_barge"})
+    monkeypatch.setattr(h, "daemon_cmd", daemon)
+    monkeypatch.setattr(h, "BARGEIN_ON", True)
+    monkeypatch.setattr(h, "_voice_flag_says_off", lambda p: False)
+    monkeypatch.setitem(h._INBOX, "barged", False)
+
+    async def main():
+        q, gate = asyncio.Queue(), asyncio.Event()          # closed: I am speaking
+        reader = asyncio.create_task(h.voice_reader(q, asyncio.get_running_loop(), gate))
+        await asyncio.wait_for(q.get(), 5)
+        gate.set()                                          # that turn is over ...
+        await asyncio.sleep(0.3)
+        gate.clear()                                        # ... and his barge's turn begins
+        await asyncio.sleep(0.5)
+        reader.cancel()
+    asyncio.run(main())
+    assert "listen" not in calls and calls.count("bargein_watch") >= 2

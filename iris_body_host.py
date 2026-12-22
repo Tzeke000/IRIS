@@ -1832,6 +1832,14 @@ def _voice_flag_says_off(path: str) -> bool:
         return False
 
 
+async def _hand_over(mic_gate):
+    """Wait (2 s at most) for the main loop to pick up the line just queued and close the gate."""
+    for _ in range(40):
+        if not mic_gate.is_set():
+            return
+        await asyncio.sleep(0.05)
+
+
 async def voice_reader(queue, loop, mic_gate):
     """Warm the rich call once, then loop the daemon's blocking listen and enqueue each
     real utterance as ('voice', transcript, None). The 'voice' source auto-speaks my reply.
@@ -1937,6 +1945,10 @@ async def voice_reader(queue, loop, mic_gate):
                 await asyncio.sleep(0.25)
             continue
         await mic_gate.wait()            # gate 1: don't open the mic while I'm in a turn
+        if _INBOX["barged"]:             # the turn answering his barge closes the gate again in a moment
+            await _hand_over(mic_gate)
+            _INBOX["barged"] = False
+            continue
         _ack_note = _take_ack_note()
         if _ack_note:
             # my utterance is over (the turn loop sets the gate only once the mouth is quiet): the
@@ -1944,10 +1956,7 @@ async def voice_reader(queue, loop, mic_gate):
             print("[host] delivering acknowledgements heard while I talked: " + _ack_note[0], flush=True)
             _blog("ears", "acks delivered after my utterance", {"note": _ack_note[0][:200]})
             await _enqueue(queue, ("voice", _ack_turn_text(_ack_note[0]), None, json.dumps(_ack_note[1])))
-            for _ in range(40):          # hand the floor over, as after a normal listen (~2 s cap)
-                if not mic_gate.is_set():
-                    break
-                await asyncio.sleep(0.05)
+            await _hand_over(mic_gate)
             continue
         try:
             heard = await loop.run_in_executor(None, _daemon_listen_once)
@@ -2000,10 +2009,7 @@ async def voice_reader(queue, loop, mic_gate):
                 # barge-in instead of re-opening a normal listen that would hold the
                 # mic through my whole spoken reply. Fail-open: if the gate doesn't
                 # clear (item queued behind others), fall back to the normal listen.
-                for _ in range(40):      # ~2s cap
-                    if not mic_gate.is_set():
-                        break
-                    await asyncio.sleep(0.05)
+                await _hand_over(mic_gate)
 
 
 # ----------------------------------------------------------------- Mouth-gate warden
