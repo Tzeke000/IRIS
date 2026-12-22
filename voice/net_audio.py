@@ -11,9 +11,12 @@ Protocol (one TCP connection = one capture session, mirror of scripts/audio_sink
 """
 from __future__ import annotations
 
+import collections
 import json
 import os
 import socket
+import threading
+import time
 
 import numpy as np
 
@@ -74,3 +77,103 @@ def open_mic(sd, samplerate: int, dev_idx, blocksize: int):
         return NetInputStream(MIC_SOURCE, samplerate, blocksize)
     return sd.InputStream(samplerate=samplerate, channels=1, dtype="float32",
                           device=dev_idx, blocksize=blocksize)
+
+
+class MicRing:
+    """One mic stream that outlives the ears sessions reading it (2026-12-22, duplex-1222).
+
+    Every listen / grace re-open / barge-in watch used to open its OWN stream, so whatever he said between
+    two sessions was never captured (live logs 11-04..11-20: the mic was shut 1.0 s p50 / 2.1 s p90 after
+    each of his turns, plus the host hand-off and the tower's device open). Here one reader thread keeps the
+    last keep_s of audio and each session continues at the sample where the previous one stopped.
+
+    open_stream() -> context manager with read(n) -> (ndarray, overflowed): any 16 kHz mono source (one ring
+    per source). The stream closes linger_s after the last session. While muted() the ring holds only zeros."""
+
+    BLOCK = 512
+
+    def __init__(self, open_stream, muted=lambda: False, keep_s: float = 8.0, linger_s: float = 10.0,
+                 sr: int = 16000):
+        self._open, self._muted, self._linger, self.sr = open_stream, muted, linger_s, sr
+        self._buf = collections.deque(maxlen=int(keep_s * sr / self.BLOCK))   # (capture time of block end, samples)
+        self._cv = threading.Condition()
+        self._end = 0             # samples captured so far
+        self._cursor = 0          # where the next session starts
+        self._running = False
+        self._error = None
+        self._sessions = 0
+        self._idle_ts = 0.0
+
+    def session(self, since: float = 0.0) -> "_RingSession":
+        """since: skip audio captured before this wall time (the listen path: my own mouth's tail)."""
+        return _RingSession(self, since)
+
+    def _run(self) -> None:
+        try:
+            with self._open() as stream:
+                while True:
+                    x = np.array(stream.read(self.BLOCK)[0], np.float32).reshape(-1)
+                    muted = self._muted()
+                    with self._cv:
+                        if not self._sessions and time.time() - self._idle_ts > self._linger:
+                            self._running = False      # decided under the lock: a new session restarts us
+                            self._buf.clear()
+                            return
+                        self._buf.append((time.time(), x))
+                        self._end += self.BLOCK
+                        if muted:
+                            for _t, b in self._buf:
+                                b[:] = 0.0
+                        self._cv.notify_all()
+        except Exception as e:  # noqa: BLE001  (the reading session raises it)
+            with self._cv:
+                self._running, self._error = False, e
+                self._buf.clear()
+                self._cv.notify_all()
+
+
+class _RingSession:
+    """Same surface as NetInputStream, plus .t (capture time of the last sample read: a session that starts
+    behind live reads faster than real time, so callers must time silence by the audio) and unread()."""
+
+    def __init__(self, ring: MicRing, since: float):
+        self._r, self._since, self.t = ring, since, None
+
+    def __enter__(self) -> "_RingSession":
+        r = self._r
+        with r._cv:
+            if not r._running:
+                r._running, r._error, r._cursor = True, None, r._end
+                threading.Thread(target=r._run, name="mic-ring", daemon=True).start()
+            r._sessions += 1
+            old = sum(1 for t, _b in r._buf if t <= self._since)
+            self._pos = self._start = max(r._cursor, r._end - (len(r._buf) - old) * r.BLOCK)
+        return self
+
+    def read(self, frames: int):
+        r = self._r
+        with r._cv:
+            if not r._cv.wait_for(lambda: not r._running or r._end >= self._pos + frames, timeout=10.0):
+                raise ConnectionError("mic source: no audio for 10 s")
+            if not r._running:
+                raise ConnectionError(f"mic source closed the stream: {r._error!r}")
+            oldest = r._end - len(r._buf) * r.BLOCK
+            self._pos = max(self._pos, oldest)
+            i, off = divmod(self._pos - oldest, r.BLOCK)
+            last = (self._pos + frames - 1 - oldest) // r.BLOCK
+            out = np.concatenate([r._buf[k][1] for k in range(i, last + 1)])[off:off + frames]
+            self._pos += frames
+            self.t = r._buf[last][0] - (oldest + (last + 1) * r.BLOCK - self._pos) / r.sr
+        return out.reshape(-1, 1), False
+
+    def unread(self, frames: int) -> None:
+        """Hand the last frames back to the next session (never past this session's start)."""
+        self._pos = max(self._start, self._pos - frames)
+
+    def __exit__(self, *exc) -> bool:
+        r = self._r
+        with r._cv:
+            r._sessions -= 1
+            r._idle_ts = time.time()
+            r._cursor = self._pos
+        return False

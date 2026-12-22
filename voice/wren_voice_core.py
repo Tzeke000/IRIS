@@ -229,6 +229,7 @@ BARGEIN_PREROLL_MS = 1000  # rolling audio kept BEFORE confirmed onset (recovers
                            # 1s @16kHz mono f32 = ~64KB — negligible. Real fix one layer
                            # deeper (OWED): an always-open shared ring buffer so listen and
                            # barge captures both start from audio that predates their window.
+WATCH_HANDBACK_S = 0.5     # a watch that closes without an episode hands this much back to the next session
 BARGEIN_END_SILENCE_MS = 600  # continuous sub-threshold audio that ENDS the captured interruption
 BARGEIN_MAX_CAPTURE_S = 20.0  # hard cap on a single captured interruption
 BARGEIN_MIN_RMS = 0.02     # energy floor on ONSET chunks (2026-07-13). Silero fires on
@@ -867,6 +868,24 @@ def _trusted_mic_or_none(ctx):
     return dev_idx
 
 
+def _open_mic(ctx, dev_idx, blocksize: int, since: float = 0.0):
+    """A mic session. voice_control.json ear_ring (hot, default off): continue on the shared ring where the
+    last session stopped (net_audio.MicRing); off = a fresh stream per session, deaf in between."""
+    from wren_voice_status import read_control
+    if not read_control().get("ear_ring", False):
+        return _net_audio.open_mic(sd, SAMPLE_RATE, dev_idx, blocksize)
+    if getattr(ctx, "mic_ring", None) is None:
+        ctx.mic_ring = _net_audio.MicRing(
+            lambda: _net_audio.open_mic(sd, SAMPLE_RATE, dev_idx, _net_audio.MicRing.BLOCK), muted=is_muted)
+    return ctx.mic_ring.session(since)
+
+
+def _mouth_quiet_since(ctx) -> float:
+    """When my mouth last finished (or was cut), plus the settle margin: a listen must not start on my tail."""
+    plays = list(getattr(ctx, "own_play", None) or [])
+    return max((r[2] or r[1] for r in plays), default=0.0) + SELF_LISTEN_TRAILING_S
+
+
 def _capture_utterance(ctx, timeout_s: float, max_s: float,
                        end_silence_s: float = END_SILENCE_S,
                        partials: "_StreamingPartials | None" = None,
@@ -879,7 +898,8 @@ def _capture_utterance(ctx, timeout_s: float, max_s: float,
                        asr_stream: "_StreamFeed | None" = None,
                        prosody_on_pause: bool = False,
                        text_partials: "_StreamingPartials | None" = None,
-                       worker_out: "dict | None" = None) -> "np.ndarray | None":
+                       worker_out: "dict | None" = None,
+                       since: float = 0.0) -> "np.ndarray | None":
     """Block until speech onset (or timeout), then record until trailing silence or max
     length. Sets overlay state to listening when mic opens.
     Returns float32 audio, or None if nothing was said.
@@ -994,13 +1014,13 @@ def _capture_utterance(ctx, timeout_s: float, max_s: float,
         worker.start()
 
     try:
-        with _net_audio.open_mic(sd, SAMPLE_RATE, dev_idx, frame_n) as stream:
+        with _open_mic(ctx, dev_idx, frame_n, since) as stream:
             set_state("listening", "in call")
             while True:
                 frame, _overflow = stream.read(frame_n)
                 f = np.asarray(frame).flatten()
                 peak = float(np.abs(f).max()) if f.size else 0.0
-                now = time.time()
+                now = getattr(stream, "t", None) or time.time()   # the audio's clock (ring: may be behind)
 
                 if not started:
                     if now - t_start > timeout_s:
@@ -1447,7 +1467,7 @@ def _bargein_watch_and_capture(ctx, model, is_speaking, on_barge, *,
     end_silence_chunks = max(1, round(end_silence_ms / VAD_CHUNK_MS))
     max_chunks = max(1, int(max_capture_s * SAMPLE_RATE / VAD_CHUNK))
 
-    with _net_audio.open_mic(sd, SAMPLE_RATE, dev_idx, VAD_CHUNK) as stream:
+    with _open_mic(ctx, dev_idx, VAD_CHUNK) as stream:
         def _frames():
             while True:
                 frame, _ov = stream.read(VAD_CHUNK)
@@ -2354,6 +2374,7 @@ def _cmd_listen_impl(ctx, args: dict, live=None):
                 prosody_on_pause=stream is not None,
                 text_partials=stream_text,
                 worker_out=wout,
+                since=_mouth_quiet_since(ctx),
             )
     except Exception as e:
         if stream is not None:
@@ -3052,7 +3073,7 @@ def _cmd_bargein_watch_tiered(ctx, args: dict, live=None):
 
     try:
         with ctx.mic_lock:
-            with _net_audio.open_mic(sd, SAMPLE_RATE, dev_idx, VAD_CHUNK) as stream:
+            with _open_mic(ctx, dev_idx, VAD_CHUNK) as stream:
                 def _frames():
                     while True:
                         frame, _ov = stream.read(VAD_CHUNK)
@@ -3073,7 +3094,10 @@ def _cmd_bargein_watch_tiered(ctx, args: dict, live=None):
                     min_rms=min_rms,
                     text_fn=_text_now if (live is not None or bstream is not None) else None,
                     on_capture=_on_capture if (live is not None or bstream is not None) else None,
-                    stats=stats, own_fn=_own_fn)
+                    stats=stats, own_fn=_own_fn,
+                    now_fn=lambda: getattr(stream, "t", None) or time.time())
+                if audio is None and hasattr(stream, "unread"):
+                    stream.unread(int(WATCH_HANDBACK_S * SAMPLE_RATE))   # he may have just started
     except Exception as e:
         if bstream is not None:
             bstream.close()
