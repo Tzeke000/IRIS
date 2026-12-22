@@ -1,0 +1,72 @@
+"""One scenario = one bug that really happened to the app (see run.sh). argv: WORKDIR PORT SCENARIO. rc 1 = the bug is back."""
+import glob, json, os, shutil, subprocess, sys, time, urllib.request
+from playwright.sync_api import sync_playwright
+
+WORK, PORT, NAME = sys.argv[1:4]
+BASE = f"http://127.0.0.1:{PORT}"
+CHROME = os.environ.get("SANDBOX_CHROME") or sorted(glob.glob(os.path.expanduser("~/.cloakbrowser/chromium-*/chrome")))[-1]
+PY = os.environ.get("SANDBOX_PY", "/home/iris/venvs/iris-v100/bin/python")
+BOX = ".iris-composer input"
+# just enough Tauri for the app to think it is in its window; __emit() fires a window event the way Tauri does
+TAURI = """window.__EV={}; window.__CB={}; let n=1;
+window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main',windowLabel:'main'}},
+ transformCallback:f=>{const i=n++; window.__CB[i]=f; return i}, unregisterCallback:()=>{},
+ invoke:async(c,a)=>{ if(c==='plugin:event|listen'){(window.__EV[a.event]??=[]).push(a.handler); return a.handler}
+  if(c.endsWith('is_visible')) return true; if(c==='server_reach') return '{}'; return false}};
+window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};
+window.__emit=(e,p)=>(window.__EV[e]||[]).forEach(i=>window.__CB[i]({event:e,id:i,payload:p}))"""
+
+
+def get(path):
+    return json.load(urllib.request.urlopen(BASE + path, timeout=5))
+
+
+def status(pg):
+    return pg.evaluate("document.querySelector('.op-status-text')?.textContent || ''")
+
+
+def s_drop(pg):
+    """Tauri 2 says 'drag-drop', not 'drop': the overlay stayed up forever and the file never reached me."""
+    pos = "{position:{x:1,y:1},paths:['D:/x.txt']}"
+    pg.evaluate(f"__emit('tauri://drag-over',{pos})")
+    time.sleep(0.5)
+    shown = pg.get_by_text("Drop file for Iris").count()
+    pg.evaluate(f"__emit('tauri://drag-drop',{pos})")
+    time.sleep(2)
+    sent = [m["content"] for m in get("/_log")["chat"]]
+    return shown == 1 and not pg.get_by_text("Drop file for Iris").count() and sent == ["[Dropped file: D:/x.txt]"], sent
+
+
+def main():
+    dist = f"{WORK}/{PORT}"
+    shutil.copytree(f"{WORK}/dist", dist)
+    for f in glob.glob(dist + "/assets/*.js"):      # the backend address is baked in at build time
+        t = open(f).read()
+        open(f, "w").write(t.replace("127.0.0.1:18976", f"127.0.0.1:{PORT}"))
+    mock = subprocess.Popen([PY, os.path.join(os.path.dirname(os.path.abspath(__file__)), "mock.py"), dist, PORT])
+    try:
+        with sync_playwright() as p:
+            br = p.chromium.launch(executable_path=CHROME, headless=True, args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+            pg = br.new_page(viewport={"width": 1280, "height": 800})
+            pg.add_init_script(TAURI)
+            for _ in range(60):
+                try:
+                    if pg.url == "about:blank" or not status(pg):
+                        pg.goto(BASE + "/")
+                    if status(pg).startswith("here"):
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.5)
+            else:
+                raise SystemExit(f"{NAME}: the app never came up")
+            time.sleep(1.5)
+            ok, detail = globals()["s_" + NAME](pg)
+            print(("PASS" if ok else "FAIL"), NAME, detail, flush=True)
+            return 0 if ok else 1
+    finally:
+        mock.kill()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

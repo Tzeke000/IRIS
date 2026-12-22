@@ -1037,7 +1037,7 @@ export default function App() {
       try {
         unlistenHover = await listen("tauri://drag-over", () => setDropHover(true)) as unknown as () => void;
         unlistenLeave = await listen("tauri://drag-leave", () => setDropHover(false)) as unknown as () => void;
-        unlisten = await listen<{ paths: string[] }>("tauri://drop", async (event) => {
+        unlisten = await listen<{ paths: string[] }>("tauri://drag-drop", async (event) => {
           setDropHover(false);
           const paths: string[] = event.payload?.paths ?? [];
           if (!paths.length) return;
