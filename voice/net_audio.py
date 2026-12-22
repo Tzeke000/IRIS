@@ -23,7 +23,7 @@ import time
 
 import numpy as np
 
-from wren_voice_status import phone_port
+from wren_voice_status import is_muted, phone_port
 
 MIC_SOURCE = os.environ.get("IRIS_MIC_SOURCE", "").strip()
 NET_MIC = "net"   # sentinel device index: "the mic is the network source"
@@ -54,21 +54,26 @@ class NetInputStream:
 
     def read(self, frames: int):
         if phone_port("mic") != self._phone:
-            self.close()
-            self.__enter__()
+            self._switch()
         need = int(frames) * 4
         buf = bytearray()
         while len(buf) < need:
             chunk = self._sock.recv(need - len(buf))
-            if not chunk and phone_port("mic") != self._phone:      # he muted the phone: go on with the desk mic
-                self.close()
-                self.__enter__()
+            if not chunk and phone_port("mic") != self._phone:
+                self._switch()
                 buf.clear()
                 continue
             if not chunk:
                 raise ConnectionError("mic source closed the stream")
             buf += chunk
         return np.frombuffer(bytes(buf), dtype="<f4").reshape(-1, 1), False
+
+    def _switch(self) -> None:
+        """He unmuted or muted the phone: go on with the other mic, unless that is a desk mic he muted."""
+        self.close()
+        if phone_port("mic") is None and is_muted():
+            raise ConnectionError("phone muted, and the desk mic is muted too")
+        self.__enter__()
 
     def close(self) -> None:
         s, self._sock = self._sock, None

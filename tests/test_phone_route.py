@@ -87,6 +87,19 @@ def test_an_open_listen_follows_him_to_the_phone_and_back(route):
         assert level() == 0.1
 
 
+def test_muting_the_phone_never_opens_a_muted_desk_mic(route):
+    """His roommate is in the room with the desk mic: that mute must hold when the phone hangs up mid-listen."""
+    tower, phone = Peer(0.1), Peer(0.9)
+    status.set_muted(True)
+    route(phone.port, True)
+    with net_audio.NetInputStream(f"127.0.0.1:{tower.port}", 16000, 512) as mic:
+        mic.read(512)
+        route(phone.port, False)
+        phone.on = False
+        with pytest.raises(ConnectionError):
+            mic.read(512)
+
+
 def test_my_voice_follows_him_mid_sentence(route):
     tree = ast.parse((REPO / "voice/wren_fish_server.py").read_text(encoding="utf-8"))      # the server itself needs a GPU
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "_NetSinkStream")
