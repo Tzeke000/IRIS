@@ -264,3 +264,34 @@ def test_muting_mid_sentence_keeps_what_he_said(monkeypatch):
 def test_the_desk_mic_keeps_its_fixed_levels(monkeypatch):
     _, read = _phone_capture(monkeypatch, [0.016] * 10 + [0.15] * 30 + [0.016] * 60, phone=False)
     assert read == 100
+
+
+# ---- 12-22 lunch, the next minute: with the mic open and nobody talking, room noise became "you" turns and I hummed at it
+@pytest.mark.parametrize("prob,phone,background,dropped", [
+    (0.2, True, False, True),        # his room, nobody talking
+    (0.9, True, False, False),       # him
+    (0.2, True, True, False),        # the switch: he wants me to hear the room
+    (0.2, False, False, False)])     # the desk mic is as it was
+def test_room_noise_on_the_phone_is_not_a_turn(monkeypatch, prob, phone, background, dropped):
+    import wren_voice_status
+    ctx, went_on = Ctx(), []
+    ctx.speaking, ctx.call_warm = False, False
+
+    class Vad:
+        def reset_states(self):
+            pass
+
+        def __call__(self, x, sr):
+            return prob
+
+    def capture(c, *a, **k):
+        c.utt_phone = phone
+        return np.full(16000, 0.03, np.float32)
+    ctx.vad_model = Vad()
+    monkeypatch.setattr(core, "_capture_utterance", capture)
+    monkeypatch.setattr(core, "set_state", lambda *a, **k: went_on.append(a))
+    monkeypatch.setattr(core.wl, "_transcribe_array", lambda a: (_ for _ in ()).throw(RuntimeError("got to whisper")))
+    monkeypatch.setattr(wren_voice_status, "read_control", lambda: {"phone_background": background})
+    out = core._cmd_listen_impl(ctx, {"timeout_seconds": 5, "end_silence_seconds": 1.1})
+    assert out.startswith("[voice_listen] no voice" if dropped else "[voice_listen] transcription error")
+    assert (("thinking", "heard you") in went_on) is not dropped

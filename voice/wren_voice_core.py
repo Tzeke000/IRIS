@@ -1973,6 +1973,33 @@ def _is_phantom(text: str, audio) -> bool:
         return False   # fail-open: never eat a turn on a gate error
 
 
+def _has_voice(ctx, audio, need: int = 3) -> bool:
+    """silero hears a human voice in at least `need` 32 ms frames. 12-22: all 11 room-noise captures from his
+    phone had 0 such frames, the shortest real one 17. VAD not warm = True (never eat a turn on a gate error)."""
+    with ctx.vad_lock:
+        model = ctx.vad_model
+    if model is None:
+        return True
+    try:
+        import torch
+        model.reset_states()
+        with torch.no_grad():
+            for i in range(0, audio.size - 511, 512):
+                need -= float(model(torch.from_numpy(audio[i:i + 512].copy()), SAMPLE_RATE)) >= 0.5
+                if need <= 0:
+                    return True
+        return False
+    except Exception as e:
+        print(f"[voice_listen] voice check failed, kept: {e!r}", file=sys.stderr)
+        return True
+
+
+def _phone_background_on() -> bool:
+    """voice_control.json "phone_background": true = also take sounds without a voice from his phone (default off)."""
+    from wren_voice_status import read_control
+    return bool(read_control().get("phone_background", False))
+
+
 # ── Per-speaker pause profiles (Zeke design directive, voice, 2026-07-12 ~05:05) ──
 # Q thinks in pauses; the global END_SILENCE_S cut him mid-thought all night
 # (fragments: "where you are", "still but I can't really tell"). Zeke's spec, given
@@ -2408,6 +2435,13 @@ def _cmd_listen_impl(ctx, args: dict, live=None):
             stream.close()
         set_state("idle")
         return f"[voice_listen] no speech within {timeout_s:.0f}s"
+
+    # Before the "mm" and the transcript: his phone's room noise is not a turn (12-22: I hummed at it).
+    if ctx.utt_phone and not _phone_background_on() and not _has_voice(ctx, audio):
+        if stream is not None:
+            stream.close()
+        set_state("idle")
+        return f"[voice_listen] no voice in {audio.size / SAMPLE_RATE:.1f}s of phone audio"
 
     set_state("thinking", "heard you")
 
