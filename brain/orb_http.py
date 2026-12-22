@@ -803,59 +803,75 @@ def _voice_control_path() -> Path:
     return Path(__file__).resolve().parent.parent / "scratch" / "voice_control.json"
 
 
-def _voice_input_muted() -> bool:
+def _voice_control(key: str) -> bool:
     try:
-        import json as _j
-        d = _j.loads(_voice_control_path().read_text(encoding="utf-8"))
-        return bool(d.get("mic_muted", False))
+        return bool(json.loads(_voice_control_path().read_text(encoding="utf-8")).get(key, False))
     except Exception:
         return False  # fail-open: unreadable control file = ears ON
 
 
-def _voice_input_set(muted: bool) -> None:
+_voice_control_lock = threading.Lock()
+
+
+def _voice_control_set(key: str, on: bool) -> None:
     # Atomic replace, mirroring voice/wren_voice_status.py:_write_control —
     # the daemon polls this file at 10Hz inside a capture loop; it must never
-    # observe a half-written JSON.
-    import json as _j
+    # observe a half-written JSON. A file that is there but can't be read raises:
+    # starting over from {} would throw away every other setting in it.
     import tempfile as _tf
     p = _voice_control_path()
-    try:
-        d = _j.loads(p.read_text(encoding="utf-8"))
-        if not isinstance(d, dict):
-            d = {}
-    except Exception:
-        d = {}
-    d["mic_muted"] = bool(muted)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = _tf.mkstemp(dir=str(p.parent), suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            _j.dump(d, f)
-        os.replace(tmp, p)
-    finally:
-        if os.path.exists(tmp):
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
+    with _voice_control_lock:
+        d = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+        d[key] = on
+        p.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = _tf.mkstemp(dir=str(p.parent), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            os.replace(tmp, p)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
 
 
 @app.get("/api/v1/voice_input")
 def voice_input_state() -> dict:
     """Current ear-mute state for the orb toggle (polled/fetched on mount)."""
-    return {"ok": True, "muted": _voice_input_muted()}
+    return {"ok": True, "muted": _voice_control("mic_muted")}
 
 
 @app.post("/api/v1/voice_input/toggle")
 def voice_input_toggle(payload: dict = Body(default={})) -> dict:
     """Set (payload {"muted": bool}) or flip (empty payload) the ear mute."""
     want = payload.get("muted") if isinstance(payload, dict) else None
-    muted = (not _voice_input_muted()) if want is None else bool(want)
+    muted = (not _voice_control("mic_muted")) if want is None else bool(want)
     try:
-        _voice_input_set(muted)
+        _voice_control_set("mic_muted", muted)
     except Exception as e:
-        return {"ok": False, "muted": _voice_input_muted(), "error": repr(e)}
+        return {"ok": False, "muted": _voice_control("mic_muted"), "error": repr(e)}
     return {"ok": True, "muted": muted}
+
+
+# "Hear sounds" (12-22): the ears also name what they hear around him (voice/wren_voice_core.py _heard_sound).
+# One switch for the desk mic and the phone; the ears keep the named sounds as [[unix time, name], ...].
+_SOUNDS_FILE = Path(__file__).resolve().parent.parent / "state" / "voice" / "sounds.json"
+
+
+@app.get("/api/v1/hear_sounds")
+def hear_sounds_state() -> dict:
+    try:
+        last = json.loads(_SOUNDS_FILE.read_text(encoding="utf-8"))[-10:]
+    except (OSError, ValueError):
+        last = []
+    return {"ok": True, "on": _voice_control("hear_sounds"), "sounds": last}
+
+
+@app.post("/api/v1/hear_sounds")
+def hear_sounds_set(on: bool = Body(embed=True, strict=True)) -> dict:
+    try:
+        _voice_control_set("hear_sounds", on)
+    except Exception as e:
+        return {**hear_sounds_state(), "ok": False, "error": repr(e)}
+    return hear_sounds_state()
 
 
 # Live words (10-29 full-duplex chunk 3): the rolling, DISPLAY-ONLY transcript of what he is
