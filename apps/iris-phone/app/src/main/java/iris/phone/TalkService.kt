@@ -28,6 +28,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Size
+import android.util.Log
 import android.widget.Toast
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
@@ -87,7 +88,7 @@ class TalkService : LifecycleService() {
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)   // also makes the first connection
         audio.addOnModeChangedListener(mainExecutor, phoneCall)
         audio.registerAudioDeviceCallback(devices, main)
-        thread(name = "iris-voice") { playLoop() }
+        thread(name = "iris-voice") { while (running === this) again { playLoop() } }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -247,7 +248,14 @@ class TalkService : LifecycleService() {
     @Volatile private var echoMode = "phone"
 
     private fun micLoop() {
-        while (micOn) if (!capture(echoMode)) return main.post { setMic(false) }.let {}
+        while (micOn) if (again { capture(echoMode) } == false) return main.post { setMic(false) }.let {}
+    }
+
+    /** Android's media service can restart under us (a codec then throws): start the loop over, keep the conversation. */
+    private fun <T> again(loop: () -> T): T? = try { loop() } catch (e: IllegalStateException) {
+        Log.w("iris", "audio restarts", e)
+        SystemClock.sleep(500)
+        null
     }
 
     @SuppressLint("MissingPermission")   // the app only starts this service once RECORD_AUDIO is granted
