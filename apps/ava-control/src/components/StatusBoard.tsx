@@ -131,7 +131,7 @@ export function StatusTopBar({ sb, mood, moodSub, moodColor }: {
   );
 }
 
-const Dot = ({ ok }: { ok: boolean | null | undefined }) => (
+export const Dot = ({ ok }: { ok: boolean | null | undefined }) => (
   <span className="sb-dot" style={{ background: ok === true ? "#3ee68f" : ok === false ? "#e5534b" : "#556" }} />
 );
 const ago = (s?: number | null) => (s === undefined || s === null ? "" : s < 90 ? `${Math.round(s)}s ago` : `${Math.round(s / 60)} min ago`);

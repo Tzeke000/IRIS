@@ -1,0 +1,39 @@
+/* The phone screen, on the desktop app's palette (styles.css). One radius for every control. */
+.ph { --r: 18px; height: 100dvh; display: flex; flex-direction: column; gap: 10px; padding: 8px 18px 14px; user-select: none; font-family: system-ui, sans-serif; }
+.ph button, .ph input { font: inherit; color: inherit; border: 0; border-radius: var(--r); }
+.ph button:active { transform: scale(0.98); }
+.ph :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ph nav { display: flex; gap: 6px; }
+.ph nav button { min-height: 44px; padding: 0 18px; background: none; color: var(--muted); }
+.ph nav button[aria-pressed="true"] { background: var(--panel); color: var(--text); }
+.ph nav .ph-repair { margin-left: auto; }
+.ph-eye { flex: 3 1 0; min-height: 90px; display: grid; place-items: center; overflow: hidden; }
+.ph-chat { flex: 2 1 0; min-height: 70px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; user-select: text; }
+.ph-chat p { margin: 0; max-width: 85%; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ph-chat .ph-him { align-self: flex-end; background: var(--panel); border-radius: var(--r); padding: 8px 14px; }
+.ph-waiting { color: var(--muted); }
+.ph .ph-quiet { color: var(--muted); margin: 0; }
+.ph-problem { color: var(--warn); margin: 0; }
+.ph-write { display: flex; gap: 8px; }
+.ph-write input, .ph-pair input { flex: 1; min-width: 0; min-height: 48px; padding: 0 16px; background: var(--panel); border: 1px solid var(--border); }
+.ph ::placeholder { color: var(--muted); }
+.ph-write button { padding: 0 18px; background: var(--panel); }
+.ph-state { margin: 0; text-align: center; font-size: 1.15rem; }
+.ph-looking { color: var(--warn); }
+.ph .ph-mute { min-height: 92px; flex: none; font-size: 1.5rem; font-weight: 600; background: var(--panel); border: 1px solid var(--border); }
+.ph .ph-mute.ph-on { background: var(--accent); color: var(--bg); }
+.ph-camera { display: flex; align-items: center; justify-content: space-between; min-height: 48px; }
+.ph-camera input { appearance: none; width: 52px; height: 30px; margin: 0; background: var(--border); position: relative; transition: background 0.15s; }
+.ph-camera input::after { content: ""; position: absolute; inset: 4px auto 4px 4px; width: 22px; border-radius: 50%; background: var(--text); transition: transform 0.15s; }
+.ph-camera input:checked { background: var(--warn); }
+.ph-camera input:checked::after { transform: translateX(22px); }
+.ph-status { flex: 1; min-height: 0; overflow-y: auto; }
+.ph-status h2, .ph-pair h2 { font-size: 1.1rem; font-weight: 600; margin: 14px 0 6px; }
+.ph-light { display: flex; flex-wrap: wrap; align-items: center; padding: 7px 0; }
+.ph-light small { flex-basis: 100%; padding-left: 16px; color: var(--muted); }
+.ph-status .sb-top { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 0; border: 0; background: none; }
+.ph-status .sb-side { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ph-status .sb-mood { order: -1; }
+.ph-pair { margin: auto 0; display: flex; flex-direction: column; gap: 10px; }
+.ph-pair input { flex: none; }
+@media (prefers-reduced-motion: reduce) { .ph-camera input, .ph-camera input::after { transition: none; } }
