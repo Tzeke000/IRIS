@@ -71,7 +71,7 @@ LIVE = {"state": "listening", "amp": 0, "mic": True, "camera": False, "looking":
 FAKE = """([live, feeds]) => {
   if (HIDE) Object.defineProperty(document, 'hidden', { get: () => true });      // software WebGL would eat the whole CPU
   else {                     // the pictures show the eye as a phone's GPU draws it, not the flat one software GL falls back to
-    localStorage.setItem('iris.perf', '{"activeFps": 1, "idleFps": 1}');       // slow is expected here: keep the sharp eye
+    localStorage.setItem('iris.perf', '{"activeFps": 0.4, "idleFps": 0.4}');       // slow is expected here: keep the sharp eye
     const set = Storage.prototype.setItem, par = WebGL2RenderingContext.prototype.getParameter;
     Storage.prototype.setItem = function (k, v) { if (k !== 'iris.cy.tooSlow') set.call(this, k, v); };
     WebGL2RenderingContext.prototype.getParameter = function (p) { return p === 0x9246 || p === 0x1F01 ? 'phone' : par.call(this, p); };

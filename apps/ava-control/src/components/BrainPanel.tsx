@@ -15,7 +15,8 @@ export type BrainEdge = { source: string; target: string; relationship: string; 
 const MAX_NODES = 1000;
 const MAX_EDGES = 2500;
 const ANCHOR_RADIUS = 80;
-const OVERVIEW: [object, object] = [{ x: 0, y: -90, z: 1150 }, { x: 0, y: -90, z: 0 }];     // whole brain + spine + body
+const TOUCH = matchMedia("(pointer: coarse)").matches;
+const OVERVIEW: [object, object] = [{ x: 0, y: -90, z: TOUCH ? 880 : 1150 }, { x: 0, y: -90, z: 0 }];     // whole brain + spine + body
 
 /** 1 = just used, 0 = ancient (10-day decay). */
 const recency = (n: any) => (n?.last_activated ? Math.exp(-Math.max(0, Date.now() / 1000 - n.last_activated) / 864000) : 0);
@@ -33,8 +34,6 @@ function pickNodes(all: BrainNode[], max: number): BrainNode[] {
   for (const n of ranked) { if (kept.size >= max) break; kept.add(n); }
   return [...kept];
 }
-
-const TOUCH = matchMedia("(pointer: coarse)").matches;
 
 export default function BrainPanel({ graph, active, tools, snapshotGraph, syncing, error, maxNodes = MAX_NODES }: {
   graph: { nodes: BrainNode[]; edges: BrainEdge[] }; active: BrainNode[]; tools: { name: string; description?: string }[];
@@ -70,7 +69,7 @@ export default function BrainPanel({ graph, active, tools, snapshotGraph, syncin
       .linkWidth((l: any) => (l._core ? 1.6 : 0.5))
       .linkDirectionalParticles((l: any) => (l._core ? 4 : 1))
       .linkDirectionalParticleSpeed(0.005)
-      .linkOpacity(0.4)
+      .linkOpacity(TOUCH ? 0.7 : 0.4)
       .onNodeClick((node: any) => setSelected(node as BrainNode));
     // every node is pulled to a stable point in its lobe; links weak, so cross-lobe links don't drag the lobes together
     fg.d3Force("avaRadial", brainForce(() => fg.graphData()?.nodes || []));

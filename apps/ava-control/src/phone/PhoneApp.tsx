@@ -65,7 +65,7 @@ function usePhone() {
       const online = l.state === "offline" ? `offline${l.problem ? `: ${l.problem}` : ""}` : "connected";
       if (online !== before) {
         before = online;
-        setEvents((old) => [{ ts: new Date().toLocaleTimeString(), message: online }, ...old].slice(0, 50));
+        setEvents((old) => [{ ts: new Date().toTimeString().slice(0, 8), message: online }, ...old].slice(0, 50));
       }
       if (l.seq === seq) return;
       const news = JSON.parse(phone.feeds(seq)) as Feeds;
@@ -86,8 +86,8 @@ function Eye({ live, snapshot }: { live: Live; snapshot?: Rec }) {
   const [size, setSize] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    // the eye with room for its cable arms: at rest they span 1.75 times its size, here with a little air around them
-    const ro = new ResizeObserver(([e]) => setSize(Math.floor(Math.min(e.contentRect.width, e.contentRect.height) / 2.1)));
+    // the eye with room for its cable arms: at rest they span 1.75 times its size, the rest is air
+    const ro = new ResizeObserver(([e]) => setSize(Math.floor(Math.min(e.contentRect.width, e.contentRect.height) / 1.8)));
     ro.observe(box.current!);
     return () => ro.disconnect();
   }, []);
@@ -157,10 +157,10 @@ function Talk({ live, feeds }: Phone) {
   );
 }
 
-type Light = { label: string; ok: boolean | null; why?: string };
+type Light = { label: string; ok: boolean | null; why?: string; paused?: boolean };
 const UNIT: Record<string, string> = {
   diag: "Diagnostics", "phone-gateway": "Phone gateway", "postoffice-monitor": "Post-office monitor", presence: "Presence watcher",
-  "stream-asr": "Live speech-to-text", "vector-brain": "Vector's brain", "vector-nerves": "Vector's nerves", "vr-hear": "Temple ears", wirepod: "Vector's voice server",
+  "stream-asr": "Live speech-to-text", "vector-brain": "Vector's brain", "vector-nerves": "Vector's nerves", "vr-hear": "Temple ears", wirepod: "Vector's voice",
 };
 
 /** Every light, from what really answered just now. No fresh answer = unknown, never green. */
@@ -173,18 +173,20 @@ function lights({ live, feeds, fresh }: Phone): Record<string, Light[]> {
   const from = (label: string, ok: boolean | null, why: string) => ({ label, ok, why: ok === null ? "No fresh reading" : why });
   const link = (k: string) => {
     const l = (board?.links ?? feeds.board?.links)?.[k];
-    return l ? [{ label: l.label, ok: board ? l.ok : null, why: board ? l.detail : "No fresh reading" }] : [];
+    if (!l) return [];
+    const paused = !!board && l.ok === null && / GATED OFF: /.test(l.detail ?? "");        // off on purpose (quiet hours) is not unknown
+    return [{ label: l.label, ok: board ? l.ok : null, paused, why: !board ? "No fresh reading" : paused ? `Paused: ${l.detail!.split(" GATED OFF: ")[1]}` : l.detail }];
   };
   return {
     Connection: [
-      { label: ms === undefined ? "This phone to me" : `This phone to me: ${ms} ms`, ok: live.state === "offline" ? false : ms === undefined ? null : true,
+      { label: ms === undefined ? "Phone link" : `Phone link ${ms} ms`, ok: live.state === "offline" ? false : ms === undefined ? null : true,
         why: live.state === "offline" ? live.problem ?? "not connected" : "Measuring" },
-      from("Server has internet", all(diag?.dns, diag?.internet), "no answer from outside"),
-      from("Server on the network", all(diag?.has_ip, diag?.gateway), "can't reach the router"),
-      from("Server reaches Discord", all(diag?.discord), "no answer"),
+      from("Internet", all(diag?.dns, diag?.internet), "no answer from outside"),
+      from("Home network", all(diag?.has_ip, diag?.gateway), "can't reach the router"),
+      from("Discord", all(diag?.discord), "no answer"),
     ],
     Server: [
-      from("My brain is running", all(diag && diag.units?.["iris-stack"] === "active", diag?.brain_proc), "not running"),
+      from("My brain", all(diag && diag.units?.["iris-stack"] === "active", diag?.brain_proc), "not running"),
       { label: "Server machine", ok: board?.host_cpus ? true : null, why: board?.host_cpus_error ?? "No fresh reading" },
       ...["mouth", "ears", "post_office"].flatMap(link),
       // the mouth, the ears, the post office and my brain have a better check above
@@ -200,24 +202,27 @@ function Status({ onPair, ...p }: Phone & { onPair: () => void }) {
   const { primaryEmotion, effectiveOrbColor } = deriveOrbEmotion(p.feeds.snapshot ?? null);
   const groups = lights(p);
   const every = Object.values(groups).flat();
-  const off = every.filter((l) => l.ok === false).length, unknown = every.filter((l) => l.ok === null).length;
+  const off = every.filter((l) => l.ok === false), paused = every.filter((l) => l.paused).length;
+  const unknown = every.filter((l) => l.ok === null).length - paused;
+  const list = (name: string, some: Light[]) => (
+    <section key={name}>
+      <h2>{name}</h2>
+      <div className="ph-lights">
+        {some.map((l) => (
+          <div key={l.label} className={l.ok === true ? "" : l.paused ? "ph-wide ph-paused" : l.ok === false ? "ph-wide ph-off" : "ph-wide"}>
+            <Dot ok={l.ok} /><span>{l.label}{l.ok !== true && <small>{l.why}</small>}</span>
+          </div>
+        ))}
+        {some.length === 0 && <p className="ph-quiet">No reading yet.</p>}
+      </div>
+    </section>
+  );
   return (
     <div className="ph-main">
-      <h1><Dot ok={off ? false : unknown ? null : true} />{off ? `${off} not working` : unknown ? "Nothing broken that I can see" : "Everything is on"}</h1>
-      <p className="ph-quiet">{every.length - off - unknown} on, {off} off, {unknown} unknown</p>
-      {Object.entries(groups).map(([name, list]) => (
-        <section key={name}>
-          <h2>{name}</h2>
-          <div className="ph-lights">
-            {[false, null, true].flatMap((ok) => list.filter((l) => l.ok === ok)).map((l) => (
-              <div key={l.label} className={l.ok === true ? "" : "ph-wide"}>
-                <Dot ok={l.ok} /><span>{l.label}{l.ok !== true && <small>{l.ok === false && "Off: "}{l.why}</small>}</span>
-              </div>
-            ))}
-            {list.length === 0 && <p className="ph-quiet">No reading yet.</p>}
-          </div>
-        </section>
-      ))}
+      <h1><Dot ok={off.length ? false : unknown ? null : true} />{off.length ? `${off.length} not working` : unknown ? "Nothing broken that I can see" : "Everything is on"}</h1>
+      <p className="ph-quiet">{[`${every.filter((l) => l.ok).length} on`, `${off.length} off`, paused && `${paused} paused`, unknown && `${unknown} unknown`].filter(Boolean).join(", ")}</p>
+      {off.length > 0 && list("Off", off)}
+      {Object.entries(groups).map(([name, all]) => list(name, [null, true].flatMap((ok) => all.filter((l) => l.ok === ok))))}
       <section>
         <h2>Load</h2>
         <StatusTopBar sb={{ board: p.feeds.board?.host ? p.feeds.board : null, stale: !p.fresh("board", 10), err: "" }} mood={primaryEmotion} moodColor={effectiveOrbColor} />
@@ -237,7 +242,7 @@ function Console({ feeds, fresh }: Phone) {
   return (
     <Tail className="ph-console" of={text}>
       {!fresh("console") && <p className="ph-problem">{text ? "Not live. This is the last thing I saw." : "My session isn't answering."}</p>}
-      <pre>{text.split("\n").map((l, i) => <span key={i} className={`ph-c-${KIND.find(([rx]) => rx.test(l))?.[1] ?? "say"}`}>{l}{"\n"}</span>)}</pre>
+      <pre>{text.split("\n").map((l, i) => <span key={i} className={`ph-c-${KIND.find(([rx]) => rx.test(l))?.[1] ?? "say"}`}>{l}</span>)}</pre>
     </Tail>
   );
 }
@@ -308,7 +313,7 @@ export default function PhoneApp() {
     : live.state === "offline" ? live.problem ?? LABEL.offline : LABEL[live.state];
   return (
     <main className="ph" data-state={live.looking ? "looking" : live.state}>
-      <header><b>Iris</b><p role="status">{label}</p></header>
+      <header><i className="ph-iris" /><b>Iris</b><p role="status">{label}</p></header>
       <div className="ph-tab">
         <Boundary key={tab}>
           {tab === "Talk" ? <Talk {...p} /> : tab === "Status" ? <Status {...p} onPair={() => setPairing(true)} />

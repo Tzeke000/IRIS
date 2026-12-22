@@ -19,7 +19,7 @@ export default function DebugPanel({ calls, onClearCalls, lastReply, exportText,
   return (
     <div className="op-pane op-pane-debug">
       <h1 className="op-h1">Debug</h1>
-      <p className="op-lead">Paste the <strong>backend debug export</strong> for a full Iris handoff.</p>
+      <p className="op-lead">When something breaks, copy the <strong>backend debug export</strong> and send it to Iris.</p>
 
       <Section title="Backend debug export">
         <div className="debug-toolbar">
