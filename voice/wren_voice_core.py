@@ -166,7 +166,8 @@ PARTIAL_PAUSE_SILENCE_S = 0.25       # PAUSE the partial worker once this much t
 # grace re-capture, never a dropped clause. In-call only (smart-turn is warm then).
 EARLY_FINALIZE = True                 # master switch for ending capture early
 EARLY_FINALIZE_PROB = 0.85           # smart-turn "complete" prob needed to end capture early
-EARLY_FINALIZE_MIN_SILENCE_S = 0.35  # require this much trailing silence before even checking
+EARLY_FINALIZE_MIN_SILENCE_S = 0.7   # require this much trailing silence before even checking, and
+EARLY_FINALIZE_MIN_SPEECH_S = 1.5    # this much speech: 12-22 replay (33 of his turns), 0.35 s / none = 9 more wrong cuts
 EARLY_FINALIZE_CHECK_EVERY_S = 0.2   # min seconds between smart-turn checks during the silence
 
 # ── Filler-earlier (Wren's port 2026-06-26) ──────────────────────────────────────
@@ -957,6 +958,7 @@ def _capture_utterance(ctx, timeout_s: float, max_s: float,
     # ── Background partial transcriber (Route 1) ──────────────────────────────
     stop_evt = threading.Event()
     pause_evt = threading.Event()   # set during trailing silence → worker skips passes (Wren 2026-06-27)
+    phone_only = False
     n_coll = [0, 0]                 # [samples in `collected`, samples at the last voiced frame]
     worker = None
     if (partials is not None and transcribe_fn is not None and prosody_on_pause):
@@ -1020,6 +1022,7 @@ def _capture_utterance(ctx, timeout_s: float, max_s: float,
             set_state("listening", "in call")
             while True:
                 frame, _overflow = stream.read(frame_n)
+                phone_only = getattr(stream, "phone_only", False)
                 f = np.asarray(frame).flatten()
                 peak = float(np.abs(f).max()) if f.size else 0.0
                 now = getattr(stream, "t", None) or time.time()   # the audio's clock (ring: may be behind)
@@ -1044,6 +1047,7 @@ def _capture_utterance(ctx, timeout_s: float, max_s: float,
                         last_voice_t = now
                         if backchannel is not None:
                             backchannel.policy.on_frame(now, True, frame_s)
+                        voiced_s = frame_s
                         with buf_lock:
                             collected.append(f)
                             n_coll[0] = n_coll[1] = f.size
@@ -1070,6 +1074,7 @@ def _capture_utterance(ctx, timeout_s: float, max_s: float,
                     if asr_stream is not None:
                         asr_stream.feed(f)
                     if voiced:
+                        voiced_s += frame_s
                         last_voice_t = now
                         pause_evt.clear()   # he's still talking → let partials run
                         ext_active = False  # speech resumed → next crossing re-decides fresh
@@ -1127,7 +1132,7 @@ def _capture_utterance(ctx, timeout_s: float, max_s: float,
                                     break
                     # Early-finalize: once a short silence has accrued, ask smart-turn
                     # (high bar) if he's confidently done — break before the full wait.
-                    if (ef_enabled and silence >= EARLY_FINALIZE_MIN_SILENCE_S
+                    if (ef_enabled and silence >= EARLY_FINALIZE_MIN_SILENCE_S and voiced_s >= EARLY_FINALIZE_MIN_SPEECH_S
                             and now - last_ef_check >= EARLY_FINALIZE_CHECK_EVERY_S):
                         last_ef_check = now
                         try:
@@ -1148,6 +1153,7 @@ def _capture_utterance(ctx, timeout_s: float, max_s: float,
                         break  # hard cap
     finally:
         stop_evt.set()
+        ctx.utt_phone = getattr(ctx, "utt_phone", False) and phone_only
         if timing is not None and started:
             timing["speech_end_ts"] = last_voice_t
         if worker is not None and prosody_on_pause:
@@ -2091,7 +2097,7 @@ def _self_voice_score(audio, bar: float) -> "float | None":
     return None
 
 
-def _voice_id_verdict(audio) -> dict:
+def _voice_id_verdict(audio, phone: bool = False) -> dict:
     """STRUCTURED speaker verdict for one captured utterance (2026-10-29 security,
     code review HIGH). The host decides who a voice turn is from using THESE fields,
     never the in-band '[voice-id: ...]' text tag (anything in the text could be said
@@ -2128,7 +2134,7 @@ def _voice_id_verdict(audio) -> dict:
         if not _voiceid.warm_async():
             v["status"], v["reason"] = "cold", "voice-id model still loading"
             return v
-        r = _voiceid.identify(audio)
+        r = _voiceid.identify(audio, phone)
         if not r.get("n_profiles"):
             v["reason"] = "no voiceprints enrolled"
             return v
@@ -2357,6 +2363,7 @@ def _cmd_listen_impl(ctx, args: dict, live=None):
 
         def ef_fn(a, _src=_ef_text):   # semantic veto first: a dangling partial never early-finalizes
             return (not _eot_veto_early_finalize(_src)) and _endpoint_complete_confident(a)
+    ctx.utt_phone = True   # until a capture of this turn says otherwise
     timing: dict = {}   # 2026-11-01 latency stamps: speech_end_ts (capture) + stt_done_ts (below)
     try:
         with ctx.mic_lock:
@@ -2599,7 +2606,7 @@ def _cmd_listen_impl(ctx, args: dict, live=None):
     if live is not None:
         live.final_text = text
     # ── Step 9b: voice-id tag + rolling utterance wav (2026-07-13) ─────────────
-    verdict = _voice_id_verdict(audio)
+    verdict = _voice_id_verdict(audio, ctx.utt_phone)
     vid = _voice_id_line(audio, verdict)
     if vid:
         result = f"{result}\n{vid}"
@@ -2963,6 +2970,27 @@ def _line_asked_question(ctx) -> bool:
     return False
 
 
+def _finish_sentence(ctx, audio, heard: str):
+    """He cut in and paused: my mouth is silent, so wait for the rest of an unfinished sentence as the listen path
+    does (the watch ends on 0.6 s of quiet; on the 12-22 call that made three or four turns of one sentence)."""
+    for n in range(MAX_GRACE_ROUNDS):
+        complete, grace_s = _eot_decide(audio, heard, _grace_resume_s(), f"barge-{n}")
+        if complete:
+            break
+        try:
+            with ctx.mic_lock:
+                more = _capture_utterance(ctx, grace_s, BARGEIN_MAX_CAPTURE_S)
+            if more is None:
+                break
+            with _WHISPER_LOCK:
+                heard = f"{heard} {(wl._transcribe_array(more) or '').strip()}".strip()
+        except Exception as e:  # noqa: BLE001  what he already said still counts
+            print(f"[grace] barge: {e!r}", file=sys.stderr)
+            break
+        audio = np.concatenate([audio, more])
+    return audio, heard
+
+
 def _cmd_bargein_watch_tiered(ctx, args: dict, live=None):
     """Tiered barge-in watch (full-duplex, 10-31): ack / duck / pause / barge / defer.
 
@@ -3098,6 +3126,7 @@ def _cmd_bargein_watch_tiered(ctx, args: dict, live=None):
                     on_capture=_on_capture if (live is not None or bstream is not None) else None,
                     stats=stats, own_fn=_own_fn,
                     now_fn=lambda: getattr(stream, "t", None) or time.time())
+                ctx.utt_phone = getattr(stream, "phone_only", False)
                 if audio is None and hasattr(stream, "unread"):
                     stream.unread(int(WATCH_HANDBACK_S * SAMPLE_RATE))   # he may have just started
     except Exception as e:
@@ -3153,7 +3182,7 @@ def _cmd_bargein_watch_tiered(ctx, args: dict, live=None):
         _log(f"phantom discarded (kept episode, {heard!r})")
         heard = ""
     _svs = _self_voice_score(audio, self_drop_bar) if heard else None
-    verdict = _voice_id_verdict(audio) if heard and _svs is None else None
+    verdict = _voice_id_verdict(audio, ctx.utt_phone) if heard and _svs is None else None
     spk = _duplex.speaker_class(verdict, _svs is not None, owners)
     clf.question = bool(args.get("question")) or _line_asked_question(ctx)
     clf.first_text_ts = getattr(bstream, "first_text_ts", None) if bstream is not None else None
@@ -3201,6 +3230,10 @@ def _cmd_bargein_watch_tiered(ctx, args: dict, live=None):
         prefix = "[barge-defer]"
     if prefix.startswith("[bargein_watch]"):
         return _with_speaker(f"{prefix}: {heard}", verdict, args) if d.tier.name == "ACK" else prefix
+    if prefix == "[barge-in]":
+        full, heard = _finish_sentence(ctx, audio, heard)
+        if full is not audio:
+            audio, verdict = full, _voice_id_verdict(full, ctx.utt_phone)
     if live is not None:
         live.final_text = heard
     if prefix == "[barge-in]":

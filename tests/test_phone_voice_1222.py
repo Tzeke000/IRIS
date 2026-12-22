@@ -115,3 +115,79 @@ def test_a_continuation_replaces_the_line_it_already_contains():
     entry, _ = _fold(("voice", a, ZEKE), ("voice", "[barge-defer] [talked over me] yeah", ZEKE), ("voice", ab, ZEKE),
                      ("voice", abc, ZEKE))
     assert entry[2][1].split("\n")[1:] == ["[barge-defer] [talked over me] yeah", abc]
+
+
+# ---- a cut-in that stops mid-sentence is waited for, like any other sentence (the mouth is silent by then)
+def test_a_barge_that_pauses_mid_sentence_is_one_turn(rig, monkeypatch):
+    _urls, st = rig
+    words = iter(["wait I then", "get out of the app"])
+    monkeypatch.setattr(core.wl, "_transcribe_array", lambda a: next(words))
+    probs = iter([0.01, 0.98])                       # the model's answers for "I then" and the finished sentence
+    monkeypatch.setattr(core, "_smartturn_prob", lambda a: next(probs))
+    monkeypatch.setattr(core, "_eot_log", lambda **k: None)
+    monkeypatch.setattr(core, "_capture_utterance", lambda *a, **k: np.full(16000, 0.1, np.float32))
+    st["script"] = speech(1600)
+    out = core._cmd_bargein_watch_tiered(Ctx(), {"tiers": True}, None)
+    assert out.startswith("[barge-in]") and out.endswith("wait I then get out of the app")
+
+
+# ---- early end of turn: only after real speech and a real pause (his "Mm" or "I" is not a finished turn)
+def _turn_end(monkeypatch, speech_s):
+    n = {"i": 0}
+
+    class Mic:
+        t = 1.0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, k):
+            n["i"] += 1
+            self.t = 1.0 + n["i"] * 0.1
+            return np.full((k, 1), 0.1 if n["i"] <= speech_s * 10 else 0.0, np.float32), False
+    monkeypatch.setattr(core, "_open_mic", lambda *a, **k: Mic())
+    monkeypatch.setattr(core, "_trusted_mic_or_none", lambda c: "net")
+    monkeypatch.setattr(core, "is_muted", lambda: False)
+    monkeypatch.setattr(core, "set_state", lambda *a, **k: None)
+    core._capture_utterance(Ctx(), 1e9, 20, early_finalize_fn=lambda a: True)
+    return n["i"] * 0.1 - speech_s
+
+
+def test_early_end_of_turn_needs_speech_and_a_pause(monkeypatch):
+    assert _turn_end(monkeypatch, 3.0) == pytest.approx(core.EARLY_FINALIZE_MIN_SILENCE_S, abs=0.11)
+    assert core.EARLY_FINALIZE_MIN_SILENCE_S == 0.7
+    assert _turn_end(monkeypatch, 0.5) >= core.END_SILENCE_S
+
+
+# ---- the phone voiceprint counts only for sound that really came through the paired phone
+def test_phone_profile_only_for_phone_audio(monkeypatch, tmp_path):
+    import wren_voiceid as v
+    e = np.eye(256, dtype=np.float32)
+    np.save(tmp_path / "zeke.npy", e[:1])
+    np.save(tmp_path / "zeke@phone.npy", e[1:2])
+    monkeypatch.setattr(v, "PROFILE_DIR", tmp_path)
+    monkeypatch.setattr(v, "_PROFILES", None)
+    monkeypatch.setattr(v, "_PROFILES_MTIME", -1.0)
+    monkeypatch.setattr(v, "embed", lambda a: e[1])
+    a = np.zeros(16000, np.float32)
+    assert v.identify(a)["scores"] == {"zeke": 0.0}
+    assert v.identify(a, phone=True) == {"best": "zeke", "score": 1.0, "scores": {"zeke": 1.0}, "n_profiles": 1}
+
+
+def test_a_session_that_switched_mics_is_not_phone_audio(monkeypatch):
+    import net_audio
+    port = {"mic": 1}
+    monkeypatch.setattr(net_audio, "phone_port", lambda kind: port[kind])
+    monkeypatch.setattr(net_audio.socket, "socket", lambda *a: type("S", (), {
+        k: (lambda self, *a, **kw: None) for k in ("setsockopt", "settimeout", "connect", "sendall", "close")})())
+    monkeypatch.setattr(net_audio, "is_muted", lambda: False)
+    s = net_audio.NetInputStream("h:1", 16000, 512).__enter__()
+    assert s.phone_only
+    port["mic"] = None
+    s._switch()
+    port["mic"] = 1
+    s._switch()
+    assert not s.phone_only

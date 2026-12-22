@@ -193,33 +193,33 @@ def enroll(name: str, audio_f32_16k: np.ndarray) -> int:
     return int(emb.shape[0])
 
 
-_last: tuple = (None, None)      # (audio array, result): the self-voice gate and the speaker tag ask about the same array
+_last: tuple = (None, None)      # (audio array, embedding): the self-voice gate and the speaker tag ask about the same array
 
 
-def identify(audio_f32_16k: np.ndarray) -> dict:
-    """Score this utterance against all enrolled profiles.
+def identify(audio_f32_16k: np.ndarray, phone: bool = False) -> dict:
+    """Score this utterance against all enrolled profiles. "<name>@phone" profiles hold his voice as the phone's mic
+    hears it and count (as <name>) only for audio the caller knows came through the paired phone.
 
     Returns {"best": name|None, "score": float, "scores": {name: float},
              "n_profiles": int}. Requires warm session (raises if cold).
     """
     global _last
-    if _last[0] is audio_f32_16k:
-        return _last[1]
-    profs = _load_profiles()
+    profs = {k: v for k, v in _load_profiles().items() if phone or "@" not in k}
     if not profs:
         return {"best": None, "score": 0.0, "scores": {}, "n_profiles": 0}
-    emb = embed(audio_f32_16k)
+    if _last[0] is not audio_f32_16k:
+        _last = (audio_f32_16k, embed(audio_f32_16k))
+    emb = _last[1]
     scores = {}
-    for name, arr in profs.items():
+    for key, arr in profs.items():
+        name = key.split("@")[0]
         # arr rows are already L2-normalised at enroll time; normalise defensively.
         norms = np.linalg.norm(arr, axis=1, keepdims=True)
         norms[norms == 0] = 1.0
         sims = (arr / norms) @ emb
-        scores[name] = float(np.max(sims))   # MAX-pool over the speaker's samples
+        scores[name] = max(scores.get(name, -1.0), float(np.max(sims)))   # MAX-pool over the speaker's samples
     best = max(scores, key=scores.get)
-    out = {"best": best, "score": scores[best], "scores": scores, "n_profiles": len(profs)}
-    _last = (audio_f32_16k, out)
-    return out
+    return {"best": best, "score": scores[best], "scores": scores, "n_profiles": len(scores)}
 
 
 # ── self-test ─────────────────────────────────────────────────────────────────

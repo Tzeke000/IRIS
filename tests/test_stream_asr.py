@@ -441,7 +441,7 @@ def _barge_rig(monkeypatch, script, heard="whisper words"):
     monkeypatch.setattr(core.wl, "_transcribe_array", _w)
     monkeypatch.setattr(core.wl, "append_transcript", lambda t: None)
     monkeypatch.setattr(core, "_self_voice_score", lambda a, bar: None)
-    monkeypatch.setattr(core, "_voice_id_verdict", lambda a: {"status": "matched", "speaker": "zeke", "score": 0.8})
+    monkeypatch.setattr(core, "_voice_id_verdict", lambda a, *_: {"status": "matched", "speaker": "zeke", "score": 0.8})
     monkeypatch.setattr(core, "_voice_id_line", lambda a, v=None: "")
     monkeypatch.setattr(core, "_save_utt_wav", lambda a, tag: None)
     monkeypatch.setattr(core, "set_state", lambda *a, **k: None)
