@@ -69,3 +69,8 @@ def test_unit_launchers_say_why_inside_a_helper(tmp_path):
     r = subprocess.run(["sh", str(S / "render.sh"), "u_hfleet", "echo", "rendered-in-place"], env=env,
                        capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.strip() == "rendered-in-place", r
+
+
+def test_bgjob_survives_an_oom_killed_child():
+    """12-21: systemd's default OOMPolicy=stop killed job_notify.sh with the job, so a dead ship never woke me."""
+    assert "-p OOMPolicy=continue" in (ROOT / "scripts" / "server" / "bgjob.sh").read_text()

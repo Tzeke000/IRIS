@@ -36,7 +36,9 @@ ENVARGS+=(--setenv="PATH=$HOME/.local/bin:$PATH")
 [ ${#ENVARGS[@]} -gt 0 ] && echo "env → job: ${ENVARGS[*]//--setenv=/}"
 # (loadproof-1124) start on the POOL cores (harness tools/cpuplan.sh; a sched affinity, not a cpuset): lanes it starts re-pin
 CPUPOOL=$(bash /data/projects/vr_iris/harness/tools/cpuplan.sh pool 2>/dev/null); [ -n "$CPUPOOL" ] && [ "${IRIS_CPU_POOL:-1}" != 0 ] && ENVARGS+=(-p "CPUAffinity=$CPUPOOL")
-systemd-run --user --unit="iris-$NAME" --collect --working-directory="$PWD" "${ENVARGS[@]}" \
+# (12-21) OOMPolicy=continue: the default (stop) killed the WHOLE unit, job_notify.sh included, when one engine was OOM-killed ⇒ a dead ship
+# never woke me and I told Zeke it was still running for 1.5 h. Now the job sees its child die, exits, and job_done fires.
+systemd-run --user --unit="iris-$NAME" --collect -p OOMPolicy=continue --working-directory="$PWD" "${ENVARGS[@]}" \
   bash "$IRIS/scripts/server/job_notify.sh" "$NAME" "$OUT" -- "${CMD[@]}" >/dev/null 2>&1
 sleep 2
 if systemctl --user is-active -q "iris-$NAME"; then echo "started iris-$NAME · out $OUT"
