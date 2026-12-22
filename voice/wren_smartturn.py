@@ -203,10 +203,9 @@ def predict_endpoint(audio_f32_16k: np.ndarray) -> dict:
     """
     features = _make_features(audio_f32_16k)   # (1, 80, 800)
     session = _get_session()
-    # Output tensor is "logits", shape (1, 1), raw logit (not sigmoid).
-    outputs = session.run(None, {"input_features": features})
-    logit = float(outputs[0][0][0])
-    prob = 1.0 / (1.0 + float(np.exp(-logit)))   # sigmoid
+    # The tensor is NAMED "logits" but already holds the probability; a second sigmoid here squeezed it into
+    # 0.50-0.73 until 12-22, so the 0.85 "surely done" bar never fired.
+    prob = float(session.run(None, {"input_features": features})[0][0][0])
     return {"complete": prob > 0.5, "prob": prob}
 
 

@@ -1775,11 +1775,17 @@ async def _wait_until_quiet(loop, settle_grace=0.8, cap_s=180.0, quiet_hold_s=1.
     quiet_hold_s (2026-07-09 barge-in regression fix): returning on the FIRST
     non-speaking poll read synth enqueue-lag and the gap BETWEEN queued sentences as
     'drained', so the barge window (hold + cleared gate) collapsed while the mouth was
-    still mid-reply. Quiet must now HOLD before we call the tail finished."""
-    await asyncio.sleep(settle_grace)
-    deadline = time.time() + cap_s
+    still mid-reply. Quiet must now HOLD before we call the tail finished.
+
+    A barge ends the wait at once: the daemon has silenced the mouth and dropped the rest."""
+    start = time.time()
     quiet_since = None
-    while time.time() < deadline:
+    while time.time() < start + cap_s:
+        if _INBOX["barged"]:
+            return
+        if time.time() < start + settle_grace:
+            await asyncio.sleep(0.05)
+            continue
         try:
             st = await loop.run_in_executor(None, lambda: daemon_cmd("status", timeout=3))
         except Exception:
@@ -1824,6 +1830,14 @@ def _voice_flag_says_off(path: str) -> bool:
             return bool(json.load(fh).get("off"))
     except Exception:
         return False
+
+
+async def _hand_over(mic_gate):
+    """Wait (2 s at most) for the main loop to pick up the line just queued and close the gate."""
+    for _ in range(40):
+        if not mic_gate.is_set():
+            return
+        await asyncio.sleep(0.05)
 
 
 async def voice_reader(queue, loop, mic_gate):
@@ -1910,6 +1924,7 @@ async def voice_reader(queue, loop, mic_gate):
                 _blog("ears", barge, {"bargein": True, "speaker": _bmeta})
                 _note_heard(_bmeta)
                 await _enqueue(queue, ("voice", barge, None, json.dumps(_bmeta)))
+                _INBOX["barged"] = not barge.startswith("[barge-defer]")
                 # 10-29 full-duplex: the daemon only stopped the MOUTH - I kept generating the
                 # rest of a reply he had already cut off. Stop the turn too, so his words are
                 # the very next thing I answer (interrupt verified live: session survives).
@@ -1930,6 +1945,10 @@ async def voice_reader(queue, loop, mic_gate):
                 await asyncio.sleep(0.25)
             continue
         await mic_gate.wait()            # gate 1: don't open the mic while I'm in a turn
+        if _INBOX["barged"]:             # the turn answering his barge closes the gate again in a moment
+            await _hand_over(mic_gate)
+            _INBOX["barged"] = False
+            continue
         _ack_note = _take_ack_note()
         if _ack_note:
             # my utterance is over (the turn loop sets the gate only once the mouth is quiet): the
@@ -1937,10 +1956,7 @@ async def voice_reader(queue, loop, mic_gate):
             print("[host] delivering acknowledgements heard while I talked: " + _ack_note[0], flush=True)
             _blog("ears", "acks delivered after my utterance", {"note": _ack_note[0][:200]})
             await _enqueue(queue, ("voice", _ack_turn_text(_ack_note[0]), None, json.dumps(_ack_note[1])))
-            for _ in range(40):          # hand the floor over, as after a normal listen (~2 s cap)
-                if not mic_gate.is_set():
-                    break
-                await asyncio.sleep(0.05)
+            await _hand_over(mic_gate)
             continue
         try:
             heard = await loop.run_in_executor(None, _daemon_listen_once)
@@ -1993,10 +2009,7 @@ async def voice_reader(queue, loop, mic_gate):
                 # barge-in instead of re-opening a normal listen that would hold the
                 # mic through my whole spoken reply. Fail-open: if the gate doesn't
                 # clear (item queued behind others), fall back to the normal listen.
-                for _ in range(40):      # ~2s cap
-                    if not mic_gate.is_set():
-                        break
-                    await asyncio.sleep(0.05)
+                await _hand_over(mic_gate)
 
 
 # ----------------------------------------------------------------- Mouth-gate warden
@@ -2358,6 +2371,35 @@ def _vr_coalesce(queue, entry):
     return entry
 
 
+def _voice_coalesce(queue, entry):
+    """What he said while I was busy becomes ONE turn (12-22 phone call: every "yeah" got its own reply, and each
+    reply made the next line wait up to 30 s). Only lines of the same trust, and never past one of the other kind."""
+    if entry[2][0] != "voice":
+        return entry
+    trusted = _voice_trusted(entry[2][3])[0]
+    waiting = sorted(queue.get_nowait() for _ in range(queue.qsize()))
+    more = []
+    for i, e in enumerate(waiting):
+        if e[2][0] == "voice" and len(more) == i and _voice_trusted(e[2][3])[0] == trusted:
+            more.append(e)
+        else:
+            queue.put_nowait(e)
+    if not more:
+        return entry
+    lines = [entry[2][1]]
+    for e in more:
+        # a merged continuation repeats the line it continues: keep only the longer one
+        lines = [ln for ln in lines if _his_words(ln.split("joined:] ")[-1]) not in e[2][1]] + [e[2][1]]
+    text = lines[0] if len(lines) == 1 else (
+        "[" + str(len(lines)) + " things said while I was busy, oldest first - ONE answer to all of it]\n" + "\n".join(lines))
+    # the strictest speaker note wins: a "short, most likely Zeke" tag must not cover a line without one
+    meta = next((e[2][3] for e in [entry] + more if not _short_tag(e[2][3])), entry[2][3])
+    for e in more:
+        _EV_IDS.setdefault(entry[1], []).extend(_EV_IDS.pop(e[1], []))
+    print("[host] voice coalesce: " + str(len(more)) + " waiting line(s) joined into this turn", flush=True)
+    return (*entry[:2], ("voice", text, None, meta), more[-1][3])
+
+
 # ── MID-TURN INBOX CHECKPOINT (2026-10-29, Zeke: "multitask, so we can still talk while you're
 # working"; code review "heads-down awareness"). The main loop is the ONLY queue consumer and it
 # waits for a turn's ResultMessage, so every message that arrived during a long working turn sat
@@ -2367,7 +2409,7 @@ def _vr_coalesce(queue, entry):
 # I choose per item: answer now, say I'll answer after the task, or defer. No work is killed.
 # "Iris, look up for a moment" from Zeke is flagged PRIORITY; if no tool boundary comes within
 # LOOKUP_INTERRUPT_S, the look-up watcher interrupt()s the turn so the queue gets served.
-_INBOX = {"queue": None, "turn": None, "client": None, "last_tool_ts": 0.0, "turn_ids": []}
+_INBOX = {"queue": None, "turn": None, "client": None, "last_tool_ts": 0.0, "turn_ids": [], "barged": False}
 INBOX_SOURCES = ("discord", "orb", "voice", "vr", "letter")
 INBOX_MAX_CHARS = 6000
 LOOKUP_INTERRUPT_S = float(os.environ.get("IRIS_LOOKUP_INTERRUPT_S", "90"))
@@ -4334,7 +4376,7 @@ async def main():
             first_turn = True   # round-2 fix 3.3: prior-process handoff rides the first prompt only
             while True:
                 entry = await queue.get()
-                entry = _vr_coalesce(queue, entry)
+                entry = _voice_coalesce(queue, _vr_coalesce(queue, entry))
                 _turn_eids = _ev_take(entry)   # V3: this entry's event row(s); [] when the flag is off
                 _prio, _seq, item = entry[0], entry[1], entry[2]
                 enq_ts = entry[3] if len(entry) > 3 else None   # 2026-07-13 age stamp
@@ -4540,6 +4582,7 @@ async def main():
                 # bulletproof fix, tracked with the barge-in build.)
                 if speak_out:
                     turn.speak_window = True   # turn loop now OWNS gate + hold
+                    _INBOX["barged"] = False
                     mic_gate.clear()
                     if BARGEIN_ON:
                         # Open the barge-in window: the voice_reader (seeing the cleared

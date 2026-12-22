@@ -100,7 +100,7 @@ def rig(monkeypatch, tmp_path):
     for name, val in {"set_state": lambda *a, **k: None, "_speaker_end_silence": lambda: 0.6,
                       "_smart_extend_cfg": lambda: None, "_endpoint_incomplete": lambda a: False,
                       "_self_voice_score": lambda a, bar: None, "_voice_id_line": lambda a, v=None: "",
-                      "_voice_id_verdict": lambda a: {"status": "matched", "speaker": "zeke"},
+                      "_voice_id_verdict": lambda a, *_: {"status": "matched", "speaker": "zeke"},
                       "_save_utt_wav": lambda a, tag: None}.items():
         monkeypatch.setattr(core, name, val)
     monkeypatch.setattr(core.wren_pace, "analyze", lambda a, sr, t: ({}, ""))

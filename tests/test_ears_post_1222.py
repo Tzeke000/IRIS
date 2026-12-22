@@ -16,7 +16,7 @@ def test_one_utterance_is_scored_once(monkeypatch):
     monkeypatch.setattr(V, "_load_profiles", lambda: {"zeke": np.array([[1.0, 0.0]])})
     monkeypatch.setattr(V, "embed", lambda a: calls.append(1) or np.array([1.0, 0.0]))
     a, b = np.zeros(16000, "f4"), np.zeros(16000, "f4")
-    assert V.identify(a) is V.identify(a) and len(calls) == 1
+    assert V.identify(a) == V.identify(a) and len(calls) == 1
     V.identify(b)
     assert len(calls) == 2                     # a new capture is always scored
 

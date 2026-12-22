@@ -261,7 +261,7 @@ def listen(monkeypatch, tmp_path):
     monkeypatch.setattr(core, "_new_backchannel", lambda ctx: None)
     monkeypatch.setattr(core, "_is_phantom", lambda t, a: False)
     monkeypatch.setattr(core, "_self_voice_score", lambda a, bar: None)
-    monkeypatch.setattr(core, "_voice_id_verdict", lambda a: None)
+    monkeypatch.setattr(core, "_voice_id_verdict", lambda a, *_: None)
     monkeypatch.setattr(core, "_voice_id_line", lambda a, v: "")
     monkeypatch.setattr(core, "_save_utt_wav", lambda a, tag: None)
     monkeypatch.setattr(core, "_with_speaker", lambda r, v, args, timing: r)

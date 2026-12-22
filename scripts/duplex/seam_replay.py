@@ -96,7 +96,7 @@ def main():
     core._endpoint_incomplete = core._looks_incomplete = lambda a: False
     core._eot_on = lambda: False
     core._self_voice_score = lambda a, bar: None
-    core._voice_id_verdict = lambda a: {"status": "matched", "speaker": "zeke"}
+    core._voice_id_verdict = lambda a, *_: {"status": "matched", "speaker": "zeke"}
     core._voice_id_line = lambda a, v=None: ""
     core.wren_pace.analyze = lambda *a: ({}, "")
     audio = np.concatenate([load(p) for p in a.wavs])

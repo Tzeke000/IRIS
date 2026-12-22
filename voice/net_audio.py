@@ -39,9 +39,11 @@ class NetInputStream:
         self._sr = int(samplerate)
         self._bs = int(blocksize)
         self._sock: "socket.socket | None" = None
+        self.phone_only = True            # every sample so far came through the paired phone
 
     def __enter__(self) -> "NetInputStream":
         self._phone = phone_port("mic")
+        self.phone_only &= self._phone is not None
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         s.settimeout(5.0)

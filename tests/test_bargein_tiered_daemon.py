@@ -75,6 +75,8 @@ def rig(monkeypatch, tmp_path):
     urls = []
     # never append test episodes to the LIVE duplex scoreboard (state/health/duplex_episodes.jsonl)
     monkeypatch.setattr(core, "DUPLEX_EPISODE_LOG", tmp_path / "duplex_episodes.jsonl", raising=False)
+    monkeypatch.setattr(core, "EOT_LOG", tmp_path / "eot_decisions.jsonl")
+    monkeypatch.setattr(core, "_smartturn_prob", lambda a: None)      # the real model judges real speech, not a constant
     state = {"script": [], "heard": "", "self": None, "verdict": {"status": "skipped"}}
 
     class _Resp:
@@ -89,7 +91,7 @@ def rig(monkeypatch, tmp_path):
     monkeypatch.setattr(core.wl, "_transcribe_array", lambda a: state["heard"])
     monkeypatch.setattr(core.wl, "append_transcript", lambda t: None)
     monkeypatch.setattr(core, "_self_voice_score", lambda a, bar: state["self"])
-    monkeypatch.setattr(core, "_voice_id_verdict", lambda a: state["verdict"])
+    monkeypatch.setattr(core, "_voice_id_verdict", lambda a, *_: state["verdict"])
     monkeypatch.setattr(core, "_voice_id_line", lambda a, v=None: "")
     monkeypatch.setattr(core, "_save_utt_wav", lambda a, tag: None)
     monkeypatch.setattr(core, "set_state", lambda *a, **k: None)
