@@ -19,6 +19,7 @@ _IRIS_REPO = Path(__file__).resolve().parents[1]  # 2026-10-07 server port: repo
 # Iris adaptation: Wren's paths were D:\Wren\scratch\ — repointed to mine.
 STATUS_FILE = (_IRIS_REPO / "scratch" / "voice_status.json")
 CONTROL_FILE = (_IRIS_REPO / "scratch" / "voice_control.json")
+PHONE_ROUTE = (_IRIS_REPO / "state" / "phone_route.json")
 
 STATES = ("idle", "listening", "thinking", "speaking", "muted")
 
@@ -153,8 +154,21 @@ def set_muted(muted: bool) -> None:
     _write_control(d)
 
 
+def phone_port(kind: str) -> "int | None":
+    """Loopback port of the phone gateway while the phone is the live "mic" / "sound", else None.
+    The gateway rewrites the file every second; an old one means it is gone (apps/iris-phone)."""
+    try:
+        if time.time() - PHONE_ROUTE.stat().st_mtime > 3:
+            return None
+        r = json.loads(PHONE_ROUTE.read_text(encoding="utf-8"))
+        return r[{"mic": "mic_port", "sound": "sink_port"}[kind]] if r[kind] else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def is_muted() -> bool:
-    return read_control()["mic_muted"]
+    """The orb's mute is for the desk mic; the phone has its own mute button."""
+    return read_control()["mic_muted"] and phone_port("mic") is None
 
 
 def ping(ts: float) -> None:

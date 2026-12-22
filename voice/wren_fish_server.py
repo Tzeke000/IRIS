@@ -212,13 +212,16 @@ if DRYRUN:
 else:
     try:
         sys.path.insert(1, str(_VOICE_DIR))
-        from wren_voice_status import set_state, set_amplitude  # type: ignore
+        from wren_voice_status import set_state, set_amplitude, phone_port  # type: ignore
     except Exception:
         def set_state(*_a, **_k):  # type: ignore
             pass
 
         def set_amplitude(*_a, **_k):  # type: ignore
             pass
+
+        def phone_port(_kind):  # type: ignore
+            return None
 
 SAMPLE_RATE = 44100   # the S2 Pro codec; confirmed against the decoder at load
 
@@ -1196,7 +1199,8 @@ _AUDIO_SINK = "" if DRYRUN else os.environ.get("IRIS_AUDIO_SINK", "").strip()
 
 
 class _NetSinkStream:
-    """Duck-types the bits of sounddevice.OutputStream this file uses."""
+    """Duck-types the bits of sounddevice.OutputStream this file uses. Plays on his phone while he talks there
+    (apps/iris-phone), on the tower otherwise."""
 
     def __init__(self, target: str):
         host, _, port = target.rpartition(":")
@@ -1210,7 +1214,8 @@ class _NetSinkStream:
         s.setsockopt(_so.SOL_SOCKET, _so.SO_SNDBUF, 16384)
         s.setsockopt(_so.IPPROTO_TCP, _so.TCP_NODELAY, 1)
         s.settimeout(5.0)
-        s.connect(self._addr)
+        self._phone = phone_port("sound")
+        s.connect(("127.0.0.1", self._phone) if self._phone else self._addr)
         s.settimeout(30.0)
         hdr = json.dumps({"sr": SAMPLE_RATE, "ch": 1, "fmt": "f32le", "from": "iris-mouth-fish"}) + "\n"
         s.sendall(hdr.encode("utf-8"))
@@ -1225,6 +1230,9 @@ class _NetSinkStream:
         data = np.ascontiguousarray(blk, dtype=np.float32).tobytes()
         for attempt in (0, 1):
             try:
+                if self._sock is not None and phone_port("sound") != self._phone:
+                    self._drop()
+                    self.start()
                 if self._sock is None:
                     self._connect()
                 self._sock.sendall(data)
