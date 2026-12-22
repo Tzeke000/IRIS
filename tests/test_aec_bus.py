@@ -22,9 +22,9 @@ from test_iris_aec import speechlike  # noqa: E402
 SR = A.SR
 
 
-def _has_webrtc():
+def _has(backend):
     try:
-        A._make_backend("webrtc")
+        A._make_backend(backend)
         return True
     except Exception:
         return False
@@ -105,14 +105,16 @@ class _FakeMic:
         return (echo + nn).reshape(-1, 1), False
 
 
-@pytest.mark.skipif(not _has_webrtc(), reason="livekit wheel not installed")
-def test_hub_cancels_echo_end_to_end_realtime():
+@pytest.mark.parametrize("backend", ["webrtc", "localvqe"])
+def test_hub_cancels_echo_end_to_end_realtime(backend):
+    if not _has(backend):
+        pytest.skip(backend + " not installed")
     far = speechlike(5.0, 41, f0=210)
     air = _Air()
     t0 = A.CLOCK() + 0.3
     near = np.zeros(int(7 * SR), np.float32)          # he stays silent: pure echo test
     mic = _FakeMic(air, near, t0, delay_s=0.07, gain=0.5)
-    hub = aec_bus.MicHub(lambda sr, blk: mic, backend="webrtc", lead_ms=40, block=320, ref_port=0, log=lambda m: None)
+    hub = aec_bus.MicHub(lambda sr, blk: mic, backend=backend, lead_ms=40, block=320, ref_port=0, log=lambda m: None)
     pub = aec_bus.RefPublisher(port=hub.ref.port)
     outs = []
 

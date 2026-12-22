@@ -175,6 +175,35 @@ def test_speex_backend_runs_and_reduces_echo():
     assert A.erle_db(mic[s], y[s]) > 3.0
 
 
+def test_localvqe_without_its_files_raises_so_mic_source_falls_back(monkeypatch):
+    monkeypatch.delenv("IRIS_LOCALVQE_LIB", raising=False)
+    with pytest.raises(KeyError):
+        A.EchoCanceller(backend="localvqe")
+
+
+@pytest.mark.skipif(not _has("localvqe"), reason="IRIS_LOCALVQE_LIB / IRIS_LOCALVQE_MODEL not set")
+def test_localvqe_keeps_him_when_we_both_talk_on_an_open_speaker():
+    """12-22: echo 6 dB louder than him. Echo alone is removed; his loudness curve survives the overlap."""
+    far, near = speechlike(12.0, 5, f0=210.0), 0.5 * speechlike(12.0, 9, f0=110.0)
+    near[:6 * SR] = 0
+    echo = echo_path(far, 60, 1.0)
+    echo *= 2 * np.sqrt(np.mean(near[6 * SR:] ** 2) / np.mean(echo ** 2))
+
+    def curve(x):
+        return np.sqrt(np.mean(x[:x.size // 512 * 512].reshape(-1, 512) ** 2, axis=1))
+
+    kept = {}
+    for name in ("webrtc", "localvqe") if _has("webrtc") else ("localvqe",):
+        aec = A.EchoCanceller(backend=name)
+        lag = A.LATENCY + getattr(aec.backend, "lag", 0)
+        y = np.concatenate([run(aec, near + echo, far), np.zeros(lag, np.float32)])[lag:]
+        if name == "localvqe":            # -26 dB while I talk alone
+            assert np.sqrt(np.mean(y[3 * SR:6 * SR] ** 2)) < 0.05 * np.sqrt(np.mean(echo[3 * SR:6 * SR] ** 2))
+        kept[name] = np.corrcoef(curve(y[6 * SR:]), curve(near[6 * SR:]))[0, 1]
+    print(kept)
+    assert kept["localvqe"] > 0.8 and kept["localvqe"] > kept.get("webrtc", 0) + 0.2
+
+
 def test_auto_falls_back_to_something():
     aec = A.EchoCanceller(backend="auto")
     assert aec.name in ("webrtc", "speex", "none")

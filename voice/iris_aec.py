@@ -13,6 +13,10 @@ Match-and-adapt, no home-grown adaptive filter:
   * backend "speex" = libspeexdsp's MDF echo canceller + residual-echo suppressor through ctypes
     (system libspeexdsp.so.1 / libspeexdsp.dll). No delay estimator: the filter tail must cover
     delay + room tail. Fallback / A-B only.
+  * backend "localvqe" = LocalVQE v1.4-AEC 200K, a small neural canceller on the CPU (weights + code Apache-2.0),
+    through pylocalvqe's C library with ctypes. For OPEN SPEAKERS: AEC3 removes him along with my echo when we
+    both talk; this keeps his words (12-22 numbers: voice/voice_runbook.md). Needs IRIS_LOCALVQE_LIB (the library
+    inside the pylocalvqe wheel) + IRIS_LOCALVQE_MODEL (the .gguf); never chosen by "auto".
   * backend "none" = pass-through (the old behaviour), so callers never need two code paths.
 
 Everything works on 16 kHz mono float32 in [-1, 1] (what the ears use) and accepts ANY chunk size
@@ -160,6 +164,55 @@ class _SpeexBackend:
             pass
 
 
+class _LocalVQEBackend:
+    """LocalVQE through libpylocalvqe's C ABI v2 (256-sample hops inside, 10 ms frames outside)."""
+    name = "localvqe"
+
+    class _Config(ctypes.Structure):
+        _fields_ = [("struct_size", ctypes.c_uint32), ("reserved", ctypes.c_uint32), ("model_path", ctypes.c_char_p),
+                    ("variant", ctypes.c_char_p), ("threads", ctypes.c_int32)]
+
+    def __init__(self):
+        lib = self._lib = ctypes.CDLL(os.environ["IRIS_LOCALVQE_LIB"])
+        if lib.pylocalvqe_abi_version() != 2:
+            raise OSError("pylocalvqe C ABI is not v2")
+        ptr, size = ctypes.c_void_p, ctypes.c_size_t
+        lib.pylocalvqe_engine_process.argtypes = [ptr, ptr, size, ptr, size, ptr, size, ptr]
+        for f in ("hop_length", "algorithmic_delay", "destroy"):
+            getattr(lib, "pylocalvqe_engine_" + f).argtypes = [ptr]
+        cfg = self._Config(ctypes.sizeof(self._Config), 0, os.environ["IRIS_LOCALVQE_MODEL"].encode(), None, 1)
+        self._st = ptr()
+        rc = lib.pylocalvqe_engine_create(ctypes.byref(cfg), ctypes.byref(self._st), None)
+        if rc:
+            raise OSError(f"LocalVQE model did not load (status {rc})")
+        self._hop = lib.pylocalvqe_engine_hop_length(self._st)
+        prime = self._hop - 32                    # 32 = gcd(160, 256): the most a hop can be short of a frame
+        self.lag = prime + lib.pylocalvqe_engine_algorithmic_delay(self._st)     # samples, on top of LATENCY
+        self._mic = self._ref = np.zeros(0, np.float32)
+        self._out = np.zeros(prime, np.float32)
+
+    def render(self, frame_i16: np.ndarray) -> None:
+        self._ref = np.concatenate([self._ref, _i16_to_f32(frame_i16)])
+
+    def capture(self, frame_i16: np.ndarray) -> np.ndarray:
+        h = self._hop
+        self._mic = np.concatenate([self._mic, _i16_to_f32(frame_i16)])
+        while self._mic.size >= h:
+            y = np.zeros(h, np.float32)
+            rc = self._lib.pylocalvqe_engine_process(self._st, self._mic.ctypes.data, h, self._ref.ctypes.data, h,
+                                                     y.ctypes.data, h, None)
+            if rc:
+                raise OSError(f"LocalVQE failed (status {rc})")
+            self._mic, self._ref = self._mic[h:], self._ref[h:]
+            self._out = np.concatenate([self._out, y])
+        out, self._out = self._out[:FRAME], self._out[FRAME:]
+        return _f32_to_i16(out)
+
+    def __del__(self):
+        if getattr(self, "_st", None):
+            self._lib.pylocalvqe_engine_destroy(self._st)
+
+
 def available_backends() -> list:
     out = ["none"]
     try:
@@ -189,6 +242,8 @@ def _make_backend(name: str, **kw):
                                  if k in ("noise_suppression", "high_pass", "agc", "delay_hint_ms")})
     if name == "speex":
         return _SpeexBackend(**{k: v for k, v in kw.items() if k in ("tail_ms", "suppress", "denoise")})
+    if name == "localvqe":
+        return _LocalVQEBackend()
     if name in ("none", "off", "null"):
         return _NullBackend()
     raise ValueError(f"unknown AEC backend {name!r}")

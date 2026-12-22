@@ -111,7 +111,7 @@ def run_backend(name: str, mic: np.ndarray, far: np.ndarray, chunk: int = 512, *
     dt = time.perf_counter() - t0
     y = np.concatenate(out)[:mic.size]
     # undo the canceller's constant frame-buffer lag (< 10 ms) before sample-wise metrics
-    lag = iris_aec.LATENCY
+    lag = iris_aec.LATENCY + getattr(aec.backend, "lag", 0)
     if lag:
         y = np.concatenate([y[lag:], np.zeros(lag, np.float32)])
     return y, dt, aec.stats()

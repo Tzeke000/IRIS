@@ -168,7 +168,7 @@ def tiered_accumulate(frame_prob_iter, is_speaking, actions: MouthActions, *,
                       end_silence_chunks: int = 19, max_chunks: int = 625,
                       min_rms: float = 0.0, residual_fn=None, text_fn=None,
                       on_capture=None, on_episode=None, stats: "dict | None" = None,
-                      own_fn=None):
+                      own_fn=None, now_fn=time.time):
     """Watch while I speak; run ONE overlap episode through the classifier.
 
     frame_prob_iter yields (float32 chunk, speech prob). is_speaking() False with no episode -> None.
@@ -176,6 +176,7 @@ def tiered_accumulate(frame_prob_iter, is_speaking, actions: MouthActions, *,
     on_episode(clf) is called once when an episode starts (the caller creates its LiveWords there).
     own_fn(clf) -> my recently played words for the self-echo text gate (or None); clf.onset_ts /
     clf.audio_t0 (wall time of the onset / of the first captured pre-roll sample) are set first.
+    now_fn() -> capture time of the frame just read (a mic session that starts behind live is not "now").
 
     Returns (audio | None, classifier | None). audio is None only when there was no episode.
 
@@ -222,7 +223,7 @@ def tiered_accumulate(frame_prob_iter, is_speaking, actions: MouthActions, *,
             run = run + 1 if v else 0
             if run >= onset_chunks:
                 clf = OverlapClassifier(cfg=cfg, mouth_speaking=True, critical=critical)
-                clf.onset_ts = time.time()
+                clf.onset_ts = now_fn()
                 clf.audio_t0 = clf.onset_ts - len(preroll) * CHUNK_MS / 1000.0
                 collected = list(preroll)
                 voiced_lvls = [_dbfs(c) for c in list(preroll)[-run:]]

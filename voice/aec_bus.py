@@ -22,7 +22,7 @@ Flags (all default OFF / harmless):
   IRIS_AEC=1                 mic_source runs the hub for 16 kHz sessions (header may opt out: "aec": false)
   IRIS_AEC_REF=1             audio_sink publishes the reference (cheap; nobody listening = dropped datagrams)
   IRIS_AEC_REF_PORT=8777     localhost only, both ends
-  IRIS_AEC_BACKEND=webrtc    webrtc | speex | none
+  IRIS_AEC_BACKEND=webrtc    webrtc | speex | localvqe (open speakers; needs IRIS_LOCALVQE_LIB / _MODEL) | none
   IRIS_AEC_LEAD_MS=40
 """
 from __future__ import annotations

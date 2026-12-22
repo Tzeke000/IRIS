@@ -193,6 +193,18 @@ script. The voice description is canonical in `CLAUDE.md` "How you sound".
   what stopped me, false yields, takeover-on-backchannel, self-echo drops and answer latency next to the
   PersonaPlex/Full-Duplex-Bench row (`--journal FILE` reads an ears journal dump for older history).
   Offline replays: `scripts/duplex/duplex_replay.py`, `scripts/duplex/echo_text_replay.py`.
+- **Ear ring (12-22, default OFF, hot):** `ear_ring: true` in voice_control.json = one mic stream shared by every
+  listen / grace re-open / barge watch, so nothing he says between two sessions is lost (they used to be 0.3-2 s
+  apart). `false` = a fresh stream per session, as before. Offline: `scripts/duplex/seam_replay.py`.
+- **Open-speaker echo canceller (12-22, default OFF):** `IRIS_AEC_BACKEND=localvqe` for the AEC hub (`IRIS_AEC=1` on
+  mic_source, `IRIS_AEC_REF=1` on the sink). `webrtc` removes him with my echo when we both talk: offline he got
+  through 3/5, 3/5, 5/5, 1/5 times in four rooms, LocalVQE 5/5 in all, 640-864 ms. Set `IRIS_LOCALVQE_LIB` to the
+  library inside the `pylocalvqe` 0.6.3 wheel (Linux `lib/libpylocalvqe.so.2`, Windows `lib/pylocalvqe-2.dll`; the
+  wheel wants Python 3.12 but the library doesn't: unzip it) and `IRIS_LOCALVQE_MODEL` to
+  `localvqe-v1.4-aec-200K-f32.gguf` (huggingface LocalAI-io/LocalVQE, Apache-2.0). ~1/4 of one CPU core; adds 40 ms.
+  The reference must reach it BEFORE the echo (40-340 ms early is fine, late breaks it: `IRIS_AEC_LEAD_MS`).
+  A missing file = mic_source logs "AEC unavailable" and serves the plain mic.
+  Offline: `scripts/duplex/open_speaker_build.py`, `open_speaker_eval.py`.
 - **Early resumable HOLD (11-15 voicefix, Zeke + Vale plan; default ON, hot):** the pause decision is split from
   the turn decision. While I talk, his voice (`tier_hold_ms`, default 600 ms voiced, my echo's share removed,
   partial not an ack so far) or a correction cue word in the partial (`tier_hold_cues`: no / but / actually /
