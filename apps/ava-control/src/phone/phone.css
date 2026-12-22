@@ -49,8 +49,9 @@
 .ph .ph-mute { flex: 1; min-height: 64px; font-size: 1.3rem; font-weight: 600; background: var(--ceramic); color: #10141a; box-shadow: inset 0 1px 0 #fff, inset 0 -2px 0 #0000001f; }
 .ph .ph-mute.ph-on { background: #101318; color: var(--text); box-shadow: inset 0 0 0 2px var(--accent); }
 .ph .ph-on svg { color: var(--accent); }
-.ph .ph-side { flex: none; flex-direction: column; gap: 2px; width: 92px; font-size: 0.85rem; line-height: 1.1; background: var(--plate); box-shadow: var(--edge); }
+.ph .ph-side { flex: 0 1 92px; min-width: 0; padding: 5px 2px; flex-direction: column; gap: 2px; font-size: 0.85rem; line-height: 1.1; background: var(--plate); box-shadow: var(--edge); }
 .ph .ph-side.ph-on { background: #101318; font-weight: 600; box-shadow: inset 0 0 0 2px var(--accent); }
+.ph .ph-side svg { flex: none; }
 .ph .ph-side:disabled { opacity: 0.5; }
 .ph .ph-camera[aria-checked="true"] { background: var(--warn); color: #10141a; font-weight: 600; box-shadow: none; }
 .ph nav { flex: 1; display: grid; grid-template-columns: repeat(5, 1fr); }

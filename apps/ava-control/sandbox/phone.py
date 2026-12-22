@@ -228,8 +228,11 @@ def s_bigfont(pg):
     """Android's font size at its largest reaches a WebView as text zoom."""
     pg.add_style_tag(content="html { -webkit-text-size-adjust: 130% !important; text-size-adjust: 130% !important }")
     pg.set_viewport_size({"width": 360, "height": 700})
-    pg.wait_for_timeout(300)
-    return reachable(pg)
+    pg.evaluate("L.mic = false; L.state = 'muted'; F.sounds = {...F.sounds, on: true}")       # the longest labels
+    pg.wait_for_timeout(1400)
+    cut = pg.evaluate("[...document.querySelectorAll('.ph-dock button')].filter((b) => b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight).map((b) => b.innerText)")
+    ok, bad = reachable(pg)
+    return ok and not cut, (cut, bad)
 
 
 def s_tags(pg):
