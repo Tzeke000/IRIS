@@ -1123,6 +1123,7 @@ def summarize_result(block):
 
 # ----------------------------------------------------------------- Discord inbound (REST poll)
 DISCORD_API = "https://discord.com/api/v10"
+from voice.wren_voice_status import phone_port
 from brain.private_config import get as _priv  # config/private.local.json (git-ignored)
 DISCORD_CHANNEL_ID = os.environ.get("IRIS_DISCORD_CHANNEL_ID") or _priv("zeke_dm_chat_id")  # Zeke's DM channel
 DISCORD_OWNER_ID = _priv("zeke_discord_user_id")   # Zeke's user id
@@ -1861,13 +1862,13 @@ async def voice_reader(queue, loop, mic_gate):
             # slept here as "deliberately OFF" while the mouth + daemon ran fine -
             # Zeke talked to a live mic for six weeks and nothing was ever listened
             # for. Missing / unreadable / off:false => ears ON.
-            if _voice_flag_says_off(_voff_flag):
+            if _voice_flag_says_off(_voff_flag) and phone_port("mic") is None:   # the flag is for the desk
                 if not _voff_warned:
                     print("[host] voice ears: deliberately OFF (flag file) — "
                           "sleeping quietly, no error spam.", flush=True)
                     _blog("ears", "[ears OFF: voice_deliberately_off.json says off:true]")
                     _voff_warned = True
-                await asyncio.sleep(30.0)
+                await asyncio.sleep(1.0)   # he may unmute on his phone
                 continue
             elif _voff_warned:
                 _voff_warned = False

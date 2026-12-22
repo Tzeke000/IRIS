@@ -20,6 +20,7 @@ _IRIS_REPO = Path(__file__).resolve().parents[1]  # 2026-10-07 server port: repo
 STATUS_FILE = (_IRIS_REPO / "scratch" / "voice_status.json")
 CONTROL_FILE = (_IRIS_REPO / "scratch" / "voice_control.json")
 PHONE_ROUTE = (_IRIS_REPO / "state" / "phone_route.json")
+VOICE_OFF = (_IRIS_REPO / "state" / "voice_deliberately_off.json")
 
 STATES = ("idle", "listening", "thinking", "speaking", "muted")
 
@@ -167,8 +168,14 @@ def phone_port(kind: str) -> "int | None":
 
 
 def is_muted() -> bool:
-    """The orb's mute is for the desk mic; the phone has its own mute button."""
-    return read_control()["mic_muted"] and phone_port("mic") is None
+    """The orb's mute and the voice-off flag are for the desk mic; the phone has its own mute button."""
+    if phone_port("mic") is not None:
+        return False
+    try:
+        off = bool(json.loads(VOICE_OFF.read_text(encoding="utf-8")).get("off"))
+    except (OSError, ValueError, AttributeError):
+        off = False
+    return off or read_control()["mic_muted"]
 
 
 def ping(ts: float) -> None:

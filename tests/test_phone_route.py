@@ -48,6 +48,7 @@ class Peer:
 def route(tmp_path, monkeypatch):
     monkeypatch.setattr(status, "PHONE_ROUTE", tmp_path / "route.json")
     monkeypatch.setattr(status, "CONTROL_FILE", tmp_path / "control.json")
+    monkeypatch.setattr(status, "VOICE_OFF", tmp_path / "off.json")
 
     def write(phone_port, on, age=0.0):
         status.PHONE_ROUTE.write_text(json.dumps({"mic": on, "sound": on, "mic_port": phone_port, "sink_port": phone_port}))
@@ -118,3 +119,42 @@ def test_my_voice_follows_him_mid_sentence(route):
     out.close()
     time.sleep(0.2)
     assert (len(tower.got), len(phone.got)) == (2 * 441 * 4, 441 * 4)
+
+
+def test_the_voice_off_flag_is_for_the_desk_not_his_phone(route, tmp_path, monkeypatch):
+    """12-22: the flag from 12-19 (roommate in) would have left Unmute on the phone doing nothing."""
+    import asyncio
+    import iris_body_host as host
+    from brain import host_hold
+    from voice import wren_voice_status as packaged   # the host's copy of the module
+    monkeypatch.setattr(packaged, "PHONE_ROUTE", status.PHONE_ROUTE)
+    monkeypatch.setattr(host, "_voice_flag_says_off", lambda path: True)
+    status.VOICE_OFF.write_text('{"off": true}')
+
+    def listens():
+        asked = []
+
+        def daemon(cmd, *a, **k):
+            asked.append(cmd)
+            if cmd == "listen":
+                raise SystemExit
+            return "{}"
+        monkeypatch.setattr(host, "daemon_cmd", daemon)
+
+        async def main():
+            gate = asyncio.Event()
+            gate.set()
+            await asyncio.wait_for(host.voice_reader(asyncio.Queue(), asyncio.get_running_loop(), gate), 3)
+        try:
+            asyncio.run(main())
+        except (SystemExit, asyncio.TimeoutError):
+            pass
+        return "listen" in asked
+
+    def mouth_off():
+        return host_hold.VoiceFlagCache(path=str(status.VOICE_OFF)).off()
+
+    route(5, False)
+    assert status.is_muted() and mouth_off() and not listens()
+    route(5, True)
+    assert not status.is_muted() and not mouth_off() and listens()

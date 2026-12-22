@@ -32,6 +32,8 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable, Iterable
 
+from voice.wren_voice_status import phone_port
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HELD_FLAG = os.path.join(ROOT, "state", "cognition_held.json")
 VOICE_OFF_FLAG = os.path.join(ROOT, "state", "voice_deliberately_off.json")
@@ -90,7 +92,7 @@ class VoiceFlagCache:
     def off(self, now: float | None = None) -> bool:
         now = self.clock() if now is None else now
         if now - self._ts >= self.ttl_s:
-            self._val = voice_flag_says_off(self.path)
+            self._val = voice_flag_says_off(self.path) and phone_port("sound") is None   # the flag is for the desk
             self._ts = now
         return self._val
 
