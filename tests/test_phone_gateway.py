@@ -336,6 +336,41 @@ def test_chat_feeds_and_state(tmp_path):
     scenario(tmp_path, body)
 
 
+def test_hear_sounds_is_the_only_setting_the_phone_can_change(tmp_path):
+    async def body(g, s):
+        now, posted = {"ok": True, "on": False, "sounds": [[1, "Dog"]]}, []
+
+        async def orb(request):
+            if request.path != "/api/v1/hear_sounds" or not now:
+                raise web.HTTPNotFound()                        # my runtime from before the switch
+            if request.method == "POST":
+                posted.append(await request.json())
+                now.update(posted[-1])
+            return web.json_response(now)
+        app = web.Application()
+        app.router.add_route("*", "/{path:.*}", orb)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        port, = free_ports(1)
+        await web.TCPSite(runner, "127.0.0.1", port).start()
+        g.cfg["orb"] = f"http://127.0.0.1:{port}"
+        async with phone(g, s) as ws:
+            await ws.send_json({"t": "watch", "what": ["sounds"]})
+            assert (await next_text(ws, "feed"))["d"] == now
+            assert (await next_text(ws, "feed"))["name"] == "failing"
+            t0 = time.monotonic()
+            await ws.send_json({"t": "hear_sounds", "on": True, "mic_muted": False})
+            f = await next_text(ws, "feed")
+            assert f["name"] == "sounds" and f["d"]["on"] is True and time.monotonic() - t0 < 1.5
+            assert posted == [{"on": True}]                     # nothing else of the message gets through
+            now.clear()
+            await ws.send_json({"t": "hear_sounds", "on": False})
+            assert "Hear sounds" in (await next_text(ws, "note"))["text"]
+            assert (await next_text(ws, "feed")) == {"t": "feed", "name": "failing", "d": ["sounds"]}
+        await runner.cleanup()
+    scenario(tmp_path, body)
+
+
 def fake_secrets():
     """Built here, never written down: a literal in this shape would be refused by GitHub's own scanner."""
     r = lambda n, abc=string.ascii_letters + string.digits: "aZ9" + "".join(secrets.choice(abc) for _ in range(n - 3))  # noqa: E731
