@@ -81,15 +81,19 @@ def _acquire_singleton_lock():
     """
     try:
         import msvcrt
-    except Exception:
-        return "lock_unavailable"
+    except ImportError:
+        msvcrt = None
+        import fcntl
     try:
         _LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
         fh = open(_LOCK_PATH, "a+b")
     except Exception:
         return "lock_unavailable"
     try:
-        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        if msvcrt:
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return fh
     except OSError:
         try:
