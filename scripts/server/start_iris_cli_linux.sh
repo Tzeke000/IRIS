@@ -26,6 +26,6 @@ MSG_FILE="$ROOT/scripts/iris_cold_wake_msg.local.txt"
 if [ -s "$MSG_FILE" ]; then MSG="$(cat "$MSG_FILE")"; else MSG="Read the memories you need to (MEMORY.md CORE and the READ FIRST handoff)."; fi
 # answer the two development-channel confirmation prompts, as winpty did on the tower
 if [ -n "${TMUX:-}" ]; then ( sleep 8; tmux send-keys -t iris Enter; sleep 4; tmux send-keys -t iris Enter ) & fi
-exec claude --model claude-opus-5-5 --dangerously-skip-permissions \
+exec claude --model claude-opus-5-6 --dangerously-skip-permissions \
   --dangerously-load-development-channels server:iris \
   --channels plugin:discord@claude-plugins-official server:iris -- "$MSG"

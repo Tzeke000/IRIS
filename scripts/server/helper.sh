@@ -44,7 +44,7 @@ if [ "$1" = tell ]; then
   exit 0
 fi
 NAME=$1; PROMPT_FILE=$2; shift 2
-MEM=8G; TIMEOUT=7200; CWD="$ROOT"; MODEL="${IRIS_HELPER_MODEL:-claude-opus-5-5}"; LOCK=helper; LEASES=""; XSKILLS=""
+MEM=8G; TIMEOUT=7200; CWD="$ROOT"; MODEL="${IRIS_HELPER_MODEL:-claude-opus-5-6}"; LOCK=helper; LEASES=""; XSKILLS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --trusted-ssh) LOCK=helper-ssh;;   # keeps ~/.ssh (tower/temple builds); still NO sudo, NO secrets

@@ -5,7 +5,7 @@
 #
 # usage: render_judge.sh BRIEF.(md|txt|json) IMAGE [IMAGE..] [--target REF.png] [--prev VERDICT.json] [--out V.json]
 #   prints the verdict JSON (also written to --out, default <first image>.verdict.json); exit 0 = ship, 1 = iterate, 2 = error
-#   env JUDGE_MODEL (default claude-opus-5-5), JUDGE_EFFORT (default low).
+#   env JUDGE_MODEL (default claude-opus-5-6), JUDGE_EFFORT (default low).
 set -euo pipefail
 [ $# -ge 2 ] || { sed -n 2,9p "$0"; exit 2; }
 BRIEF=$(readlink -f "$1"); shift
@@ -40,7 +40,7 @@ EOF
 # the expired interactive login ("Failed to authenticate"). Load the long-lived token from its systemd environment.d file when missing.
 TOK=$HOME/.config/environment.d/90-claude-token.conf
 [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -r "$TOK" ] && { set -a; . "$TOK"; set +a; }
-cd "$W" && "$(command -v claude || echo "$HOME/.local/bin/claude")" -p --model "${JUDGE_MODEL:-claude-opus-5-5}" \
+cd "$W" && "$(command -v claude || echo "$HOME/.local/bin/claude")" -p --model "${JUDGE_MODEL:-claude-opus-5-6}" \
   --effort "${JUDGE_EFFORT:-low}" --setting-sources project --strict-mcp-config --settings '{"disableAllHooks": true}' \
   --allowedTools Read --add-dir "$W" --output-format text < "$W/prompt.md" > "$W/raw.txt" || { cat "$W/raw.txt" >&2; exit 2; }
 python3 -I - "$W/raw.txt" "$OUT" <<'PY'

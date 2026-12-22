@@ -15,7 +15,7 @@ rt=$(pgrep -f "iris_runtime.py" | head -1)
 fa_age=$(( $(date +%s) - $(stat -c %Y ~/FAILOVER_ACTIVE 2>/dev/null || echo 0) ))
 [ -e ~/LIVE ] && [ $fa_age -lt 900 ] && ok "LIVE + FAILOVER_ACTIVE (${fa_age}s old)" || warn "LIVE/FAILOVER_ACTIVE missing or stale (${fa_age}s)"
 model=$(ps -o args= -p "$claude" 2>/dev/null | grep -oP -- '--model \K\S+')
-[ "$model" = claude-opus-5-5 ] && ok "model $model" || warn "MODEL '$model' (expected claude-opus-5-5) — tell Zeke; restart_self is banned"
+[ "$model" = claude-opus-5-6 ] && ok "model $model" || warn "MODEL '$model' (expected claude-opus-5-6) — tell Zeke; restart_self is banned"
 # UNITS
 for u in iris-stack iris-mouth iris-ears iris-vr-presence; do s=$(systemctl --user is-active $u); printf "%s=%s " $u $s; done
 # audit H2: the VR body is a sandboxed SYSTEM unit once scratch/vr_sandbox/apply.sh ran

@@ -30,7 +30,7 @@ exec 9>"$LOCK"
 if ! flock -n 9; then log "another launcher holds $LOCK - standing down"; exit 10; fi
 
 case "$MODE" in
-  opus)  IRIS_MODEL="claude-opus-5-5" ;;
+  opus)  IRIS_MODEL="claude-opus-5-6" ;;
   fable) IRIS_MODEL="claude-fable-5-1" ;;
   *) log "unknown mode: $MODE (opus|fable)"; exit 2 ;;
 esac

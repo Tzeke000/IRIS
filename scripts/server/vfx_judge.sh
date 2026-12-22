@@ -22,7 +22,7 @@ for p in glob.glob(re.search(r'(/\S+)/VFX_\w+_fNNN\.png', text).group(1) + '/*.p
 open(pf, 'w').write(text.replace('_fNNN.png', '_fNNN_small.jpg'))
 PY
 SID=$(python3 -I -c 'import uuid;print(uuid.uuid4())')
-cd "$(dirname "$RF")" && "$(command -v claude || echo "$HOME/.local/bin/claude")" -p --model "${JUDGE_MODEL:-claude-opus-5-5}" \
+cd "$(dirname "$RF")" && "$(command -v claude || echo "$HOME/.local/bin/claude")" -p --model "${JUDGE_MODEL:-claude-opus-5-6}" \
   --effort "${JUDGE_EFFORT:-low}" --session-id "$SID" --setting-sources project --strict-mcp-config \
   --settings '{"disableAllHooks": true}' --allowedTools Read Write --add-dir "$P/vfx" /data/tools/effekseer-vfx-skill \
   --output-format text < "$PF" >&2
