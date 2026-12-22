@@ -183,13 +183,13 @@ fn pve(method: &str, path: &str) -> Result<String, String> {
 }
 
 /// VM list (vmid, name, status, node) — raw Proxmox JSON for the panel to parse.
-#[tauri::command]
+#[tauri::command(async)]
 fn server_vms() -> Result<String, String> {
     pve("GET", "/cluster/resources?type=vm")
 }
 
 /// start | shutdown (graceful) one of VMs 100-102. The node is looked up, never assumed.
-#[tauri::command]
+#[tauri::command(async)]
 fn server_vm_power(vmid: u32, action: String) -> Result<String, String> {
     if !ALLOWED_VMS.contains(&vmid) {
         return Err(format!("VM {vmid} is not on the panel"));
@@ -266,7 +266,7 @@ fn open_text(name: String, text: String) -> Result<String, String> {
     Ok(path.display().to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn server_reach() -> String {
     format!(
         "{{\"proxmox\":{},\"iris_home_ssh\":{},\"iris_home_runtime\":{},\"pc_internet\":{},\"diag\":{}}}",
@@ -817,7 +817,7 @@ fn desk_play_audio(url: String) -> Result<(), String> {
 /// Start me ON THE SERVER (Zeke 2026-10-07: buttons in the app "so that I won't even have to log
 /// into Zorin"). mode = cli | opus | fable. Runs scripts/server/iris_start_detached.sh over SSH:
 /// the ONE-OF-ME gate decides first and its verdict text comes back to the panel either way.
-#[tauri::command]
+#[tauri::command(async)]
 fn server_start_iris(mode: String) -> Result<String, String> {
     if !["cli", "opus", "fable"].contains(&mode.as_str()) {
         return Err(format!("unknown mode {mode}"));

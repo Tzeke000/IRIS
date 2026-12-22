@@ -764,11 +764,11 @@ def parity_soak_update(path: Path, now: float, mismatched: set) -> dict:
 
 AGING_STALE_S = 3600.0          # the timer fires every 30 min; > 1 h old = at least one run missed
 AGING_GONE_S = 3600.0           # a target whose last sample is this much older than the file = not running
-_AGING_UNIT = {"rss_kb": (1024.0, "MB/h", "rss"), "threads": (1.0, "/h", "thr"), "fds": (1.0, "/h", "fds")}
+_AGING_UNIT = {"mem_kb": (1024.0, "MB/h", "mem"), "threads": (1.0, "/h", "thr"), "fds": (1.0, "/h", "fds")}
 
 
 def _aging_target(name: str, v: dict, file_ts: float) -> str:
-    """One target as a short phrase: 'flat', 'growing rss +1.2MB/h (+40%/wk, 3h, unconfirmed)', or 'gone'."""
+    """One target as a short phrase: 'flat', 'growing mem +1.2MB/h (+40%/wk, 3h, unconfirmed)', or 'gone'."""
     last = v.get("last_ts")
     if last is not None and file_ts - float(last) > AGING_GONE_S:
         return f"{name}=gone({(file_ts - float(last)) / 3600:.0f}h)"

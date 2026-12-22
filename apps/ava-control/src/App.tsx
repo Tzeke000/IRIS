@@ -539,6 +539,7 @@ export default function App() {
   const [liveFrameSrcRaw, setLiveFrameSrc] = useState<string | null>(null);
   // 11-02: nobody can see the window (minimized / covered) ⇒ drop the MJPEG <img> source. That closes the stream,
   // so ~19 fps of 1280x720 JPEGs stop being fetched + decoded for a thumbnail no one is looking at.
+  const [camEpoch, setCamEpoch] = useState(0);   // bumped after any failed poll: a cut MJPEG <img> never says so
   const windowSeen = useRenderVisible();
   const liveFrameSrc = windowSeen ? liveFrameSrcRaw : null;
   // mem0 memory state — refreshed every 30s while Memory tab is active.
@@ -650,13 +651,14 @@ export default function App() {
   const refreshSnapshotOnly = useCallback(async () => {
     setPollErr("");
     try {
-      await getJson<{ ok?: boolean }>("/api/v1/health");
-      const s = await getJson<Snapshot>("/api/v1/snapshot");
+      await getJson<{ ok?: boolean }>("/api/v1/health", 8000);
+      const s = await getJson<Snapshot>("/api/v1/snapshot", 8000);
       setSnap(s);
       setLastSnapshotRaw(s);
       try {
         widgetPinnedRef.current = Boolean((s as { widget?: { pinned?: boolean } }).widget?.pinned);
       } catch { /* absent block = unpinned */ }
+      if (pollFailureCountRef.current > 0) setCamEpoch((n) => n + 1);
       pollFailureCountRef.current = 0;
       setOnline(true);
       setConnecting(false);
@@ -988,7 +990,7 @@ export default function App() {
       if (active && !streaming) timeoutId = window.setTimeout(fetchFrame, 0);
     });
     return () => { active = false; window.clearTimeout(timeoutId); };
-  }, [online]);
+  }, [online, camEpoch]);
 
   // Phase 63: WebSocket real-time transport (with REST fallback)
   useEffect(() => {
@@ -1037,7 +1039,7 @@ export default function App() {
       try {
         unlistenHover = await listen("tauri://drag-over", () => setDropHover(true)) as unknown as () => void;
         unlistenLeave = await listen("tauri://drag-leave", () => setDropHover(false)) as unknown as () => void;
-        unlisten = await listen<{ paths: string[] }>("tauri://drop", async (event) => {
+        unlisten = await listen<{ paths: string[] }>("tauri://drag-drop", async (event) => {
           setDropHover(false);
           const paths: string[] = event.payload?.paths ?? [];
           if (!paths.length) return;
@@ -1534,6 +1536,11 @@ export default function App() {
         return;
       }
 
+      if (response.request_id) {   // delivered, but my turn is longer than the server's 60 s wait: the answer comes via history
+        setLastChatErr("I have your message. I'm still busy; my answer will show up in the chat.");
+        return;
+      }
+
       // 2) Empty / missing reply — sync from canonical history (Gradio path may have updated it)
       pushEvent("Chat: empty reply field — refreshing /api/v1/chat/history");
       const msgs = await pollChatHistory();
@@ -1579,11 +1586,12 @@ export default function App() {
       void refreshSnapshotOnly();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      setChatInput(t);   // it never reached me: give the words back instead of losing them
       pushEvent(`Chat send error: ${msg}`);
       if (msg.includes("404")) {
         setLastChatErr("Chat endpoint not yet wired. Expected path: /api/v1/chat");
       } else {
-        setLastChatErr(msg);
+        setLastChatErr(`Not sent, try again (${msg})`);
       }
     } finally {
       setChatBusy(false);
@@ -1591,10 +1599,7 @@ export default function App() {
     }
   };
 
-  const sendChat = async () => {
-    await sendChatText(chatInput);
-    setChatInput("");
-  };
+  const sendChat = () => sendChatText(chatInput);
 
   const applyModelOverride = async () => {
     setRouteMsg("");
@@ -1741,7 +1746,7 @@ export default function App() {
   // Combine the slow-snapshot tts.tts_speaking with the fast 100ms live poll
   // so the orb reacts immediately when Kokoro starts/stops audio.
   const ttsSpeaking = Boolean(tts?.tts_speaking) || liveTtsSpeaking;
-  const ttsAmplitude = Math.max(Number(tts?.tts_amplitude ?? 0), liveTtsAmp);
+  const ttsAmplitude = Math.max(Number(tts?.amplitude ?? 0), liveTtsAmp);
   // Energy from raw_mood drives orb breathing rate.
   const moodEnergy = Math.max(0, Math.min(1, Number(asRecord(mood?.raw_mood)?.energy ?? 0.5)));
   // Phase 74: voice_loop state drives orb when active
@@ -2364,6 +2369,7 @@ export default function App() {
                   : ""}
         </div>
         {/* Inner thoughts moved into the Chat tab (Zeke 10-07) — the middle of the page is my eye. */}
+        {lastChatErr ? <p className="op-error">{lastChatErr}</p> : null}
         <div className="presence-input-row iris-composer" data-iris="composer">
           <input
             type="text"
