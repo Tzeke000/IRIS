@@ -75,6 +75,8 @@ def rig(monkeypatch, tmp_path):
     urls = []
     # never append test episodes to the LIVE duplex scoreboard (state/health/duplex_episodes.jsonl)
     monkeypatch.setattr(core, "DUPLEX_EPISODE_LOG", tmp_path / "duplex_episodes.jsonl", raising=False)
+    monkeypatch.setattr(core, "EOT_LOG", tmp_path / "eot_decisions.jsonl")
+    monkeypatch.setattr(core, "_smartturn_prob", lambda a: None)      # the real model judges real speech, not a constant
     state = {"script": [], "heard": "", "self": None, "verdict": {"status": "skipped"}}
 
     class _Resp:

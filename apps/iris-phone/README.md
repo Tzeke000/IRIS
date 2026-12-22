@@ -23,5 +23,12 @@ Two ways, switched live with `/echo?mode=`:
   Simulated table-top phone, real speech, both talking: 24-29 dB of echo gone, his loudness curve matches 0.89-0.99.
 - `phone` (default without `aec`): call mode plus the phone's own canceller, as WebRTC apps do it.
 
+In `raw` the gateway adds 12 dB (`RAW_GAIN`): the untouched mic is that much under the headset the ears are tuned on.
+Without it a third of his voiced sound counted as silence and he was cut off mid-sentence (12-22).
+
 Compare them on the real phone: start me reading something long, then during each mode
 `curl 'localhost:8793/record?s=20' -o raw.wav` while he talks over me. Channels: mic, my voice, what my ears got.
+
+## Voiceprint
+`scripts/phone_voiceprint.py` makes a second print of his voice as this mic hears it. It counts only for audio that came
+through the paired phone; its header has the steps. Without it the desk print is used.

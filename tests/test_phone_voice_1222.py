@@ -213,7 +213,7 @@ def test_no_listen_opens_between_a_barge_and_its_turn(monkeypatch):
         reader = asyncio.create_task(h.voice_reader(q, asyncio.get_running_loop(), gate))
         await asyncio.wait_for(q.get(), 5)
         gate.set()                                          # that turn is over ...
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(0.6)
         gate.clear()                                        # ... and his barge's turn begins
         await asyncio.sleep(0.5)
         reader.cancel()
