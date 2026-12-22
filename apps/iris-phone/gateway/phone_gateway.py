@@ -77,6 +77,7 @@ FEEDS = {                         # what the desktop app polls for the same view
 }
 FEED_S = 2.0
 LEAD_S = 0.25          # audio sent ahead of real time: covers wifi jitter, stays small for a cut
+RAW_GAIN = 4.0         # the untouched mic is ~12 dB under the headset every ears threshold is tuned on (12-22 call)
 REF_EARLY_MS = 60      # the canceller must see my voice a little before its echo (late = no cancelling at all)
 SOUND_LINGER_S = 120   # muting mid-answer must not throw the rest of the answer onto the tower
 
@@ -185,7 +186,7 @@ class Gateway:
             at = struct.unpack_from("<q", body)[0] / 1e6
             raw = pcm = self.hear(body[8:])
             if self.aec:
-                pcm = self.aec.process(raw, at)
+                pcm = np.clip(self.aec.process(raw, at) * RAW_GAIN, -1, 1)
             if self.tape is not None:
                 self.tape.append((raw, self.played.read(at, raw.size), pcm))
             when = "speaking" if time.monotonic() < self.played_until else "quiet"

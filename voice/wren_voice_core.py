@@ -3163,6 +3163,9 @@ def _cmd_bargein_watch_tiered(ctx, args: dict, live=None):
     clf.final_ts = time.time()
     was_paused = actions.state in ("paused", "held")
     actions.settle(d)
+    if d.tier.name == "BARGE" and not ctx.bargein_fired:
+        # a queued turn opened its window while he talked (cmd_bargein_hold un-mutes): its reply is stale too
+        _cut_mouth(ctx)
     _duplex_episode_log(clf, d, actions, heard, path="room")
     _log(f"{d.tier.name}: {d.reason} | {' > '.join(h[1] for h in clf.history)} | {heard[:60]!r}")
     try:  # 11-02: WHY each provisional tier was held (barge only landing at final = diagnose here)
