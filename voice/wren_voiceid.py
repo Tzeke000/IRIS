@@ -85,6 +85,7 @@ def _load_session() -> None:
         so = ort.SessionOptions()
         so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         so.inter_op_num_threads = 1
+        so.intra_op_num_threads = 2     # default = every core, spinning: 1.1 CPU-s per 1 s clip (12-22)
         so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         sess = ort.InferenceSession(str(_MODEL_PATH), sess_options=so)
         _INPUT_NAME = sess.get_inputs()[0].name
