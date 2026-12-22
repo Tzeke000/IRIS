@@ -5,16 +5,18 @@
 To the voice stack the gateway looks exactly like the tower:
   mic port   = scripts/mic_source.py protocol  (ears connect, get float32 mono PCM at 16 kHz)
   sink port  = scripts/audio_sink.py protocol  (mouth connects, sends float32 PCM; closing the socket = CUT)
-  local port = HTTP: GET /frame[?facing=front] -> one JPEG from the phone, GET /status
+  local port = HTTP: GET /frame[?facing=front] -> one JPEG from the phone
+                     GET /status              -> switches + mic level while I speak / while I don't (the echo check)
+                     GET /echo?mode=phone|webrtc -> which echo canceller the phone uses (it remembers)
 `route_file` says whether the phone is the live mic/speaker right now ({"mic","sound"}, rewritten every
 second; older than 3 s = the gateway is gone, use the tower).
 
-Phone protocol. Text = JSON {"t": ...}; binary = sound, or an uplink JPEG. Sound is Opus, mono, 20 ms packets,
-several per message ({u16le length, packet}*, opus.py), 16 kHz up and 48 kHz down.
+Phone protocol. Text = JSON {"t": ...}; binary = sound, or an uplink JPEG. Sound is one Opus packet per
+message: mono, 20 ms, 16 kHz up (what the ears use) and 48 kHz down.
   up   {"t":"mic","on":bool} {"t":"camera","on":bool} {"t":"chat","text"} {"t":"cut_ok"} {"t":"no_frame","why"}
        {"t":"watch","what":["snapshot","board","history"]}    which feeds the screen shows right now ([] = screen off)
        b"a" + sound  |  b"j" + JPEG
-  down {"t":"state","v"} {"t":"cut"} {"t":"note","text"} {"t":"frame","facing"} {"t":"feed","name","d"}  |  sound
+  down {"t":"state","v"} {"t":"cut"} {"t":"note","text"} {"t":"frame","facing"} {"t":"feed","name","d"} {"t":"echo","mode"}  |  sound
 The feeds are the desktop app's own read-only routes on orb_http, fetched here; nothing else of it is reachable.
 
 Private config (outside the repo, chmod 600): ~/.config/iris/phone_gateway.json
@@ -54,7 +56,6 @@ DEFAULTS = {
     "route_file": str(REPO / "state/phone_route.json"),
 }
 MIC_SR, VOICE_SR = 16000, 48000
-PACK = 3                          # packets per message = 60 ms (the phone packs the uplink the same way)
 FEEDS = {                         # what the desktop app polls for the same views
     "snapshot": "/api/v1/snapshot",
     "board": "/api/v1/app/status_board",
@@ -112,6 +113,8 @@ class Gateway:
         self.watch: list[str] = []
         self.hear = opus.Decoder(MIC_SR)
         self.cut_at = 0.0
+        self.played_until = 0.0
+        self.mic_power = {"speaking": None, "quiet": None}
         self.tasks: set[asyncio.Task] = set()
 
     # ---- the phone ----
@@ -157,7 +160,11 @@ class Gateway:
     def on_binary(self, data: bytes) -> None:
         kind, body = data[:1], data[1:]
         if kind == b"a" and self.mic_on:
-            pcm = b"".join(self.hear(p).astype("<f4").tobytes() for p in opus.unpack(body))
+            pcm = self.hear(body)
+            when = "speaking" if time.monotonic() < self.played_until else "quiet"
+            now, avg = float(np.mean(pcm ** 2)), self.mic_power[when]
+            self.mic_power[when] = now if avg is None else avg + (now - avg) / 100      # over the last ~2 s
+            pcm = pcm.astype("<f4").tobytes()
             for q in self.ears:
                 if q.full():
                     q.get_nowait()
@@ -261,12 +268,13 @@ class Gateway:
         # must be dropped on a cut, not played out first.
         hup = select.poll()
         hup.register(conn, select.POLLRDHUP | select.POLLHUP | select.POLLERR)
-        enc = opus.Encoder(VOICE_SR, 32000)
+        enc = opus.Encoder(VOICE_SR, 96000)
         resample = soxr.ResampleStream(sr, VOICE_SR, 1, dtype="float32")
-        pending, voice, played_until = b"", np.empty(0, "f4"), 0.0
+        pending, voice = b"", np.empty(0, "f4")
+        self.played_until = 0.0
         try:
             while self.phone is not None and not hup.poll(0):
-                if played_until - time.monotonic() > LEAD_S:
+                if self.played_until - time.monotonic() > LEAD_S:
                     await asyncio.sleep(0.01)
                     continue
                 try:
@@ -274,22 +282,18 @@ class Gateway:
                     n = len(pending) // 4 * 4
                     voice = np.append(voice, resample.resample_chunk(np.frombuffer(pending[:n], "<f4")))
                     pending = pending[n:]
-                    size = PACK * enc.frame
-                except asyncio.TimeoutError:            # a pause in my speech: push out what the packing still holds
+                except asyncio.TimeoutError:            # a pause in my speech: push out the last bit
                     voice = np.append(voice, resample.resample_chunk(np.empty(0, "f4"), last=True))
                     resample.clear()
                     voice = np.append(voice, np.zeros(-voice.size % enc.frame, "f4"))
-                    size = enc.frame
-                n = voice.size // size * size
-                if n:
-                    packets = [enc(f) for f in voice[:n].reshape(-1, enc.frame)]
-                    voice = voice[n:]
-                    await self.phone.send_bytes(opus.pack(packets))
-                    played_until = max(played_until, time.monotonic()) + n / VOICE_SR
+                while voice.size >= enc.frame:
+                    await self.phone.send_bytes(enc(voice[:enc.frame]))
+                    voice = voice[enc.frame:]
+                    self.played_until = max(self.played_until, time.monotonic()) + 0.02
         finally:
             if self.mouth is conn:
                 self.mouth = None
-                self.cut_at = time.monotonic()
+                self.cut_at = self.played_until = time.monotonic()
                 await self.tell(t="cut")
 
     async def tcp(self, port: int, handler) -> None:
@@ -325,7 +329,17 @@ class Gateway:
             self.frame = None
 
     async def get_status(self, _request):
-        return web.json_response({"phone": self.phone is not None, "mic": self.mic_on, "camera": self.camera_on})
+        level = {k: p and round(10 * np.log10(p + 1e-10), 1) for k, p in self.mic_power.items()}
+        return web.json_response({"phone": self.phone is not None, "mic": self.mic_on, "camera": self.camera_on,
+                                  "mic_dbfs_while_i": level})
+
+    async def set_echo(self, request):
+        mode = request.query.get("mode")
+        if mode not in ("phone", "webrtc") or self.phone is None:
+            raise web.HTTPConflict(text="mode is phone or webrtc, and the phone must be connected")
+        self.mic_power = {"speaking": None, "quiet": None}
+        await self.tell(t="echo", mode=mode)
+        return web.json_response({"mode": mode})
 
     # ---- housekeeping ----
     def write_route(self) -> None:
@@ -364,7 +378,8 @@ class Gateway:
         c = self.cfg
         self.http = ClientSession(timeout=ClientTimeout(total=75))
         await site(c["bind"], c["port"], "/phone", self.phone_ws)
-        await site("127.0.0.1", c["local_port"], "/frame", self.get_frame, ("/status", self.get_status))
+        await site("127.0.0.1", c["local_port"], "/frame", self.get_frame, ("/status", self.get_status),
+                   ("/echo", self.set_echo))
         log("up")
         async with self.http:
             await asyncio.gather(self.tcp(c["mic_port"], self.serve_mic), self.tcp(c["sink_port"], self.serve_sink),

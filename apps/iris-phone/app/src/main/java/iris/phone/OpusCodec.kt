@@ -2,8 +2,6 @@ package iris.phone
 
 import android.media.MediaCodec
 import android.media.MediaFormat
-import okio.ByteString
-import okio.ByteString.Companion.toByteString
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -52,18 +50,4 @@ class OpusCodec private constructor(private val codec: MediaCodec) {
             start()
         })
     }
-}
-
-/** Packets per message, and the framing: {u16le length, packet}* (gateway/opus.py). */
-const val PACK = 3
-
-fun pack(packets: List<ByteArray>): ByteString {
-    val b = ByteBuffer.allocate(1 + packets.sumOf { it.size + 2 }).order(ByteOrder.LITTLE_ENDIAN).put('a'.code.toByte())
-    packets.forEach { b.putShort(it.size.toShort()).put(it) }
-    return b.array().toByteString()
-}
-
-fun unpack(body: ByteArray): List<ByteArray> {
-    val b = ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN)
-    return buildList { while (b.remaining() > 2) add(ByteArray(b.short.toInt() and 0xffff).also(b::get)) }
 }

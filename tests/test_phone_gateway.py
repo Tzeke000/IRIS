@@ -131,23 +131,22 @@ def test_wav_echo_through_fake_ears_and_mouth(tmp_path):
             loop = asyncio.create_task(asyncio.to_thread(ears_and_mouth, g))
             while not g.ears:
                 await asyncio.sleep(0.01)
-            enc, up = opus.Encoder(16000, 24000), 0
-            for msg in said[:15360].reshape(-1, 3, 320):
-                up += len(m := b"a" + opus.pack([enc(f) for f in msg]))
-                await ws.send_bytes(m)
-            await ws.send_bytes(b"a" + opus.pack([enc(np.zeros(320, "f4"))] * 3))
-            dec, back, down = opus.Decoder(48000), [], 0
+            enc = opus.Encoder(16000, 32000)
+            for f in np.append(said, np.zeros(960, "f4")).reshape(-1, 320):
+                await ws.send_bytes(b"a" + enc(f))
+            dec, back = opus.Decoder(48000), []
             while len(back) * 0.02 < 31 * 512 / 16000:          # every sample comes back, the last bit included
                 m = await ws.receive(timeout=5)
                 if m.type == aiohttp.WSMsgType.BINARY:
-                    down += len(m.data)
-                    back += [dec(p) for p in opus.unpack(m.data)]
+                    back.append(dec(m.data))
             (await loop).close()
             tone = np.abs(np.fft.rfft(np.concatenate(back)[4800:38400] * np.hanning(33600)))
             assert abs(np.argmax(tone) * 48000 / 33600 - 440) < 3
             assert 0.3 < np.abs(np.concatenate(back)[4800:38400]).max() < 0.5
-            print("kbps up/down:", round(up * 8 / 960), round(down * 8 / len(back) / 20))
-            assert up * 8 / 0.96 < 40000 and down * 8 / (len(back) * 0.02) < 50000
+            async with s.get(f"http://127.0.0.1:{g.cfg['local_port']}/status") as r:
+                assert -20 < (await r.json())["mic_dbfs_while_i"]["quiet"] < -5
+            async with s.get(f"http://127.0.0.1:{g.cfg['local_port']}/echo", params={"mode": "webrtc"}) as r:
+                assert r.status == 200 and (await next_text(ws, "echo"))["mode"] == "webrtc"
     scenario(tmp_path, body)
 
 
@@ -172,7 +171,7 @@ def test_cut_reaches_the_phone(tmp_path, ahead_s, limit):
                         pass
                     try:
                         m = await ws.receive(timeout=0.01)
-                        got += len(opus.unpack(m.data)) * 0.02 if m.type == aiohttp.WSMsgType.BINARY else 0
+                        got += 0.02 if m.type == aiohttp.WSMsgType.BINARY else 0
                     except asyncio.TimeoutError:
                         pass
                 assert 0.5 < got < 0.7 + gw.LEAD_S + 0.15   # paced: never seconds of speech queued on the phone

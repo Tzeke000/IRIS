@@ -41,6 +41,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.Buffer
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.json.JSONArray
@@ -79,6 +80,7 @@ class TalkService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         running = this
+        echoMode = getSharedPreferences("pair", MODE_PRIVATE).getString("echo", null) ?: echoMode
         notifications.createNotificationChannel(NotificationChannel("talk", "Talking with Iris", NotificationManager.IMPORTANCE_LOW))
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)   // also makes the first connection
         audio.addOnModeChangedListener(mainExecutor, phoneCall)
@@ -174,7 +176,7 @@ class TalkService : LifecycleService() {
         }
 
         override fun onMessage(ws: WebSocket, bytes: ByteString) {
-            if (ws === socket) unpack(bytes.toByteArray()).forEach(voice::put)
+            if (ws === socket) voice.put(bytes.toByteArray())
         }
 
         override fun onMessage(ws: WebSocket, text: String) {
@@ -185,6 +187,7 @@ class TalkService : LifecycleService() {
                 "state" -> server = m.getString("v")
                 "note" -> { note = m.getString("text"); feedSeq++ }
                 "feed" -> { feeds[m.getString("name")] = m.get("d"); feedSeq++ }
+                "echo" -> { echoMode = m.getString("mode"); getSharedPreferences("pair", MODE_PRIVATE).edit().putString("echo", echoMode).apply() }
                 "frame" -> main.post { look(m.getString("facing")) }
             }
         }
@@ -226,86 +229,104 @@ class TalkService : LifecycleService() {
         talkMode()
         send("mic", "on" to on)
         if (on) {
+            voice.put(WAKE)
             thread(name = "iris-mic") { micLoop() }
             if (!connected) connect()
         }
         notifications.notify(1, notification())
     }
 
-    @SuppressLint("MissingPermission")   // the app only starts this service once RECORD_AUDIO is granted
+    /**
+     * "phone": the setup of the WebRTC/LiveKit Android apps - call mic, call speaker, call mode, the phone's own echo
+     * canceller. "webrtc": the raw mic through WebRTC's AEC3 instead, for a phone whose own canceller is poor at
+     * talking over each other. Switched from the server (gateway /echo), remembered here.
+     */
+    @Volatile private var echoMode = "phone"
+    @Volatile private var aec3: EchoCanceller? = null
+
     private fun micLoop() {
-        val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000, AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT, 16000)
-        if (rec.state != AudioRecord.STATE_INITIALIZED) {
-            main.post { setMic(false) }
-            return
-        }
-        val echo = if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId) else null
-        echo?.enabled = true
-        rec.startRecording()
-        val opus = OpusCodec.encoder(16000, 24000)
+        while (micOn) if (!capture(echoMode)) return main.post { setMic(false) }.let {}
+    }
+
+    @SuppressLint("MissingPermission")   // the app only starts this service once RECORD_AUDIO is granted
+    private fun capture(mode: String): Boolean {
+        val soft = mode == "webrtc"
+        val rec = AudioRecord(if (soft) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, 16000)
+        if (rec.state != AudioRecord.STATE_INITIALIZED) return false
+        val own = if (!soft && AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId) else null
+        own?.enabled = true
+        if (soft) aec3 = EchoCanceller()
+        val opus = OpusCodec.encoder(16000, 32000)
         val pcm = ByteArray(640)                    // 20 ms
-        val packets = ArrayList<ByteArray>()
-        while (micOn && rec.read(pcm, 0, pcm.size) == pcm.size) {
-            packets += opus.convert(pcm)
-            if (packets.size < PACK) continue
+        rec.startRecording()
+        while (micOn && mode == echoMode && rec.read(pcm, 0, pcm.size) == pcm.size) {
+            aec3?.near(pcm)
             val ws = socket
-            if (ws != null && ws.queueSize() < 4000) ws.send(pack(packets))   // over a second behind: drop, don't pile up
-            packets.clear()
+            for (packet in opus.convert(pcm))
+                if (ws != null && ws.queueSize() < 4000) ws.send(Buffer().writeByte('a'.code).write(packet).readByteString())
+                // else about a second behind: drop, don't pile up
         }
         opus.release()
-        echo?.release()
+        aec3?.release()
+        aec3 = null
+        own?.release()
         rec.release()
+        return true
     }
 
     // ---- my voice ----
     private val voice = LinkedBlockingQueue<ByteArray>()
-    private val trackLock = Any()
-    private var track: AudioTrack? = null
-
+    @Volatile private var playing = false
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(VOICE).build()
 
+    /** Nothing queued plays any more; the speaker's own buffer (80 ms) runs out by itself. */
     private fun cut() {
         voice.clear()
-        synchronized(trackLock) { track?.run { pause(); flush() } }   // also makes a blocked write() return
         lastSound = 0
     }
 
+    /** While he is unmuted the speaker stream never stops, it plays silence: echo cancellers need a steady clock. */
     private fun playLoop() {
         val opus = OpusCodec.decoder(RATE)
+        val silence = ByteArray(RATE / 50 * 2)
+        var track: AudioTrack? = null
         while (true) {
-            val packet = voice.poll(5, TimeUnit.SECONDS)
-            if (packet == null || packet === END) {
-                val old = synchronized(trackLock) { track.also { track = null } }
-                if (old != null) {
-                    old.release()
-                    audio.abandonAudioFocusRequest(focus)
-                    main.post(::talkMode)
-                }
-                if (packet == null) continue
-                opus.release()
-                return
+            val packet = when {
+                micOn -> voice.poll()
+                track == null -> voice.take()
+                else -> voice.poll(2, TimeUnit.SECONDS)
             }
-            val t = track ?: newTrack()
-            if (t.playState != AudioTrack.PLAYSTATE_PLAYING) synchronized(trackLock) { t.play() }
-            for (pcm in opus.convert(packet)) {
-                amplitude = loudness(pcm)
-                lastSound = SystemClock.elapsedRealtime()
-                t.write(pcm, 0, pcm.size)
+            if (packet === END || (packet == null && !micOn)) {
+                track?.release()
+                track = null
+                audio.abandonAudioFocusRequest(focus)
+                playing = false
+                main.post(::talkMode)
+                if (packet === END) return opus.release()
+                continue
+            }
+            if (track == null) {
+                playing = true
+                main.post(::talkMode)
+                audio.requestAudioFocus(focus)
+                track = AudioTrack.Builder().setAudioAttributes(VOICE)
+                    .setAudioFormat(AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setBufferSizeInBytes(maxOf(RATE * 2 * 8 / 100, AudioTrack.getMinBufferSize(RATE,
+                        AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT))).build()
+                track.play()
+            }
+            val speech = packet != null && packet !== WAKE
+            for (pcm in if (speech) opus.convert(packet!!) else listOf(silence)) {
+                if (speech) {
+                    amplitude = loudness(pcm)
+                    lastSound = SystemClock.elapsedRealtime()
+                }
+                aec3?.far(pcm)
+                track.write(pcm, 0, pcm.size)
             }
         }
-    }
-
-    private fun newTrack(): AudioTrack {
-        val t = AudioTrack.Builder().setAudioAttributes(VOICE)
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-            .setBufferSizeInBytes(RATE * 2 * 3 / 10).build()
-        t.setStartThresholdInFrames(RATE / 20)     // the default waits for a full buffer, so a short "mm" would never play
-        synchronized(trackLock) { track = t }
-        audio.requestAudioFocus(focus)
-        main.post(::talkMode)
-        return t
     }
 
     private fun loudness(pcm: ByteArray): Float {
@@ -319,7 +340,7 @@ class TalkService : LifecycleService() {
 
     // ---- routing: call mode (what the phone's echo canceller needs) only while we actually talk ----
     private fun talkMode() {
-        if (micOn || track != null) {
+        if (micOn || playing) {
             audio.mode = AudioManager.MODE_IN_COMMUNICATION
             val out = audio.availableCommunicationDevices
             (out.firstOrNull { it.type in HEADSETS } ?: out.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER })
@@ -415,6 +436,7 @@ class TalkService : LifecycleService() {
 
         private const val RATE = 48000
         private val END = ByteArray(0)
+        private val WAKE = ByteArray(0)     // unmuted: start the speaker stream
         private val VOICE = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
         private val HEADSETS = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,

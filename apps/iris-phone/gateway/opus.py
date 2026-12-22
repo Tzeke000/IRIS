@@ -1,4 +1,4 @@
-"""libopus (system library) through ctypes: mono, 20 ms packets, 24-32 kbps - her phone has no data plan."""
+"""libopus (system library) through ctypes: mono, 20 ms packets."""
 import ctypes as C
 
 import numpy as np
@@ -46,16 +46,3 @@ class Decoder:
     def __del__(self):
         _lib.opus_decoder_destroy(self._p)
 
-
-def pack(packets: list) -> bytes:
-    """Several packets per message: at 24 kbps the TCP/WireGuard headers of one message each would cost more than the sound."""
-    return b"".join(len(p).to_bytes(2, "little") + p for p in packets)
-
-
-def unpack(body: bytes) -> list:
-    out, i = [], 0
-    while i < len(body):
-        n = int.from_bytes(body[i:i + 2], "little")
-        out.append(body[i + 2:i + 2 + n])
-        i += 2 + n
-    return out
