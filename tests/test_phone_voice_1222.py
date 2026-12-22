@@ -267,13 +267,11 @@ def test_the_desk_mic_keeps_its_fixed_levels(monkeypatch):
 
 
 # ---- 12-22 lunch, the next minute: with the mic open and nobody talking, room noise became "you" turns and I hummed at it
-@pytest.mark.parametrize("prob,phone,background,dropped", [
-    (0.2, True, False, True),        # his room, nobody talking
-    (0.9, True, False, False),       # him
-    (0.2, True, True, False),        # the switch: he wants me to hear the room
-    (0.2, False, False, False)])     # the desk mic is as it was
-def test_room_noise_on_the_phone_is_not_a_turn(monkeypatch, prob, phone, background, dropped):
-    import wren_voice_status
+@pytest.mark.parametrize("prob,phone,dropped", [
+    (0.2, True, True),        # his room, nobody talking
+    (0.9, True, False),       # him
+    (0.2, False, False)])     # the desk mic is as it was
+def test_room_noise_on_the_phone_is_not_a_turn(monkeypatch, prob, phone, dropped):
     ctx, went_on = Ctx(), []
     ctx.speaking, ctx.call_warm = False, False
 
@@ -291,7 +289,31 @@ def test_room_noise_on_the_phone_is_not_a_turn(monkeypatch, prob, phone, backgro
     monkeypatch.setattr(core, "_capture_utterance", capture)
     monkeypatch.setattr(core, "set_state", lambda *a, **k: went_on.append(a))
     monkeypatch.setattr(core.wl, "_transcribe_array", lambda a: (_ for _ in ()).throw(RuntimeError("got to whisper")))
-    monkeypatch.setattr(wren_voice_status, "read_control", lambda: {"phone_background": background})
     out = core._cmd_listen_impl(ctx, {"timeout_seconds": 5, "end_silence_seconds": 1.1})
     assert out.startswith("[voice_listen] no voice" if dropped else "[voice_listen] transcription error")
     assert (("thinking", "heard you") in went_on) is not dropped
+
+
+# ---- the switch he asked for: hear the background when he wants, by name
+def test_sounds_are_named_only_with_the_switch_on_and_told_once(monkeypatch, tmp_path):
+    import sound_names
+    import wren_voice_status
+    on = {}
+    monkeypatch.setattr(wren_voice_status, "read_control", lambda: on)
+    monkeypatch.setattr(core, "SOUNDS_FILE", tmp_path / "sounds.json")
+    monkeypatch.setattr(sound_names, "name", lambda a: "Dog")
+    core._heard_sound(None)
+    assert core._sounds() == []
+    on["hear_sounds"] = True
+    core._heard_sound(None)
+    core._heard_sound(None)
+    ctx = Ctx()
+    assert core._sounds_line(ctx) == "[sounds around him before this: Dog x2]"
+    assert core._sounds_line(ctx) == ""
+
+
+@pytest.mark.skipif(not Path("/data/models/ced_small/model.int8.onnx").exists(), reason="the model is on the server only")
+def test_hiss_and_silence_get_no_name():
+    import sound_names
+    assert sound_names.name(np.zeros(16000, np.float32)) is None
+    assert sound_names.name(np.random.default_rng(0).normal(0, 0.01, 32000)) is None

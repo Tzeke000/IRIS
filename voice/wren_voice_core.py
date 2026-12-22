@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import collections
 import importlib
+import json
 import os
 import queue
 import re
@@ -1994,10 +1995,36 @@ def _has_voice(ctx, audio, need: int = 3) -> bool:
         return True
 
 
-def _phone_background_on() -> bool:
-    """voice_control.json "phone_background": true = also take sounds without a voice from his phone (default off)."""
+SOUNDS_FILE = _IRIS_REPO / "state" / "voice" / "sounds.json"     # the last 50 sounds I named: [[time, name], ...]
+
+
+def _heard_sound(audio) -> None:
+    """Zeke's switch (voice_control.json "hear_sounds", default off): name a capture nobody spoke in and keep it."""
     from wren_voice_status import read_control
-    return bool(read_control().get("phone_background", False))
+    if not read_control().get("hear_sounds", False):
+        return
+    try:
+        import sound_names
+        what = sound_names.name(audio)
+        if what:
+            SOUNDS_FILE.write_text(json.dumps([*_sounds(), [time.time(), what]][-50:]), encoding="utf-8")
+            print(f"[sounds] {what}", flush=True)
+    except Exception as e:
+        print(f"[sounds] could not name it: {e!r}", file=sys.stderr)
+
+
+def _sounds() -> list:
+    try:
+        return json.loads(SOUNDS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def _sounds_line(ctx) -> str:
+    """What I heard around him since his last words (at most 10 minutes back), for the turn he just spoke."""
+    since, ctx.sounds_told = max(getattr(ctx, "sounds_told", 0.0), time.time() - 600), time.time()
+    new = collections.Counter(what for t, what in _sounds() if t > since)
+    return f"[sounds around him before this: {', '.join(w if n == 1 else f'{w} x{n}' for w, n in new.items())}]" if new else ""
 
 
 # ── Per-speaker pause profiles (Zeke design directive, voice, 2026-07-12 ~05:05) ──
@@ -2437,7 +2464,8 @@ def _cmd_listen_impl(ctx, args: dict, live=None):
         return f"[voice_listen] no speech within {timeout_s:.0f}s"
 
     # Before the "mm" and the transcript: his phone's room noise is not a turn (12-22: I hummed at it).
-    if ctx.utt_phone and not _phone_background_on() and not _has_voice(ctx, audio):
+    if ctx.utt_phone and not _has_voice(ctx, audio):
+        _heard_sound(audio)
         if stream is not None:
             stream.close()
         set_state("idle")
@@ -2489,6 +2517,7 @@ def _cmd_listen_impl(ctx, args: dict, live=None):
 
     # ── Step 3b: phantom gate — discard whisper silence-hallucinations ─────────
     if _is_phantom(text, audio):
+        _heard_sound(audio)
         set_state("idle")
         dur_s = float(getattr(audio, "size", 0)) / float(SAMPLE_RATE)
         rms = float(np.sqrt(np.mean(np.square(audio)))) if getattr(audio, "size", 0) else 0.0
@@ -2655,6 +2684,9 @@ def _cmd_listen_impl(ctx, args: dict, live=None):
     if vid:
         result = f"{result}\n{vid}"
     _save_utt_wav(audio, "listen")
+    around = _sounds_line(ctx)
+    if around:
+        result = f"{result}\n{around}"
     if end_call_intent:
         result = f"{result}\n{end_call_intent}"
     # Arm the stall bridge for the upcoming think-gap — in-call, non-terminal turns only
