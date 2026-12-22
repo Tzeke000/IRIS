@@ -293,3 +293,9 @@ def test_live_killed_launcher_leaves_launcher_lost_and_needs_review_not_running(
     status, = e.execute("SELECT status FROM tasks WHERE task_id=?", (tid,)).fetchone()
     e.close()
     assert status == "needs_review", status
+
+
+def test_an_explicit_cap_is_the_estimate(w, monkeypatch):
+    monkeypatch.setattr(w, "kind_peaks", lambda k: [18 * GiB] * 9)
+    assert w.admit("helper", 11 * GiB)[1]["estimate"] == 11 * GiB
+    assert w.admit("helper", 0)[1]["estimate"] == int(1.25 * 18 * GiB)

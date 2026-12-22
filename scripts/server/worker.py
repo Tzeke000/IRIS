@@ -27,7 +27,7 @@ use MEASURED peaks per kind, not a snapshot.
 Admission (conservative by design, start at 3 like the brief says):
   * running workers < IRIS_WORKER_CAP (default 3)
   * MemAvailable - RESERVE (6 GiB for the core) >= estimate, where estimate =
-    max(requested --mem, 1.25 x p90 of this kind's measured peaks, 1 GiB)
+    requested --mem (its hard cap), else 1.25 x p90 of this kind's measured peaks; at least 1 GiB
   * slice headroom: slice MemoryMax - slice memory.current >= estimate
   * optional --gpu-mib N: free VRAM - 6 GiB voice reserve >= N
 Iris may always run FEWER workers than this allows; the hard cgroup caps are the real wall.
@@ -340,7 +340,7 @@ def slice_used(d) -> int:
 
 def admit(kind: str, mem_req: int, gpu_mib: int = 0) -> tuple[bool, dict]:
     hist = kind_peaks(kind)
-    est = max(mem_req, int(1.25 * p90(hist)), 1024 ** 3)
+    est = max(mem_req or int(1.25 * p90(hist)), 1024 ** 3)   # --mem is the job's MemoryMax: it can't use more (12-22: an 11G job was refused as 22.5G)
     running = running_workers()
     avail = meminfo_available()
     sl_max = _read_int(slice_dir() / "memory.max")
