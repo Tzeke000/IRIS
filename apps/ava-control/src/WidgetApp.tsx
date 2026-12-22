@@ -26,7 +26,7 @@ import { frameLimiter, onRenderResume, renderVisible, useRenderActivity } from "
 function getTtsAmplitude(snap: Record<string, unknown> | null): number {
   if (!snap) return 0;
   const tts = snap.tts as Record<string, unknown> | undefined;
-  return Number(tts?.tts_amplitude ?? 0);
+  return Number(tts?.amplitude ?? 0);
 }
 
 function getEnergy(snap: Record<string, unknown> | null): number {

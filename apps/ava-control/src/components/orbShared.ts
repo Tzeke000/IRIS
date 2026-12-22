@@ -16,7 +16,7 @@ export interface OrbProps {
    *  snap.widget.pointing_angle_deg — the Python side placed the window so the
    *  arrow TIP lands on the target pixel at exactly this angle. */
   pointerAngleDeg?: number;
-  /** Live speaking amplitude 0-1 (read from snap.tts.tts_amplitude). */
+  /** Live speaking amplitude 0-1 (read from snap.tts.amplitude). */
   amplitude?: number;
   /** Energy 0-1 from snap.mood.raw_mood.energy — drives breathing rate. */
   energy?: number;

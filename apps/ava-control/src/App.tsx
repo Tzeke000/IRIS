@@ -1746,7 +1746,7 @@ export default function App() {
   // Combine the slow-snapshot tts.tts_speaking with the fast 100ms live poll
   // so the orb reacts immediately when Kokoro starts/stops audio.
   const ttsSpeaking = Boolean(tts?.tts_speaking) || liveTtsSpeaking;
-  const ttsAmplitude = Math.max(Number(tts?.tts_amplitude ?? 0), liveTtsAmp);
+  const ttsAmplitude = Math.max(Number(tts?.amplitude ?? 0), liveTtsAmp);
   // Energy from raw_mood drives orb breathing rate.
   const moodEnergy = Math.max(0, Math.min(1, Number(asRecord(mood?.raw_mood)?.energy ?? 0.5)));
   // Phase 74: voice_loop state drives orb when active

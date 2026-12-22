@@ -1,5 +1,5 @@
 """One scenario = one bug that really happened to the app (see run.sh). argv: WORKDIR PORT SCENARIO. rc 1 = the bug is back."""
-import glob, json, os, shutil, subprocess, sys, time, urllib.request
+import glob, json, os, shutil, signal, subprocess, sys, time, urllib.request
 from playwright.sync_api import sync_playwright
 
 WORK, PORT, NAME = sys.argv[1:4]
@@ -88,6 +88,7 @@ def s_badreply(pg):
 
 
 def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))      # so a timeout still stops the mock below
     dist = f"{WORK}/{PORT}"
     shutil.copytree(f"{WORK}/dist", dist)
     for f in glob.glob(dist + "/assets/*.js"):      # the backend address is baked in at build time
