@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # upgrade_failsafe.sh — watches a model/SDK upgrade restart from OUTSIDE me (own systemd unit) (Zeke 12-21:
 # "start a separate process to watch just in case … failsafes … delete them when you're back up").
-#   systemd-run --user --unit=iris-upgrade-failsafe --collect bash scripts/server/upgrade_failsafe.sh OLD_MODEL OLD_SDK
+#   systemd-run --user --unit=iris-upgrade-failsafe --collect /usr/bin/bash /home/iris/IRIS/scripts/server/upgrade_failsafe.sh OLD_MODEL OLD_SDK   # ABSOLUTE path: the unit runs in $HOME
 # Waits for ~/.iris_upgrade_ok (I touch it after verifying myself on the new model). Missing after WAIT s ⇒ ROLL BACK:
 # pins → OLD_MODEL, claude-agent-sdk → OLD_SDK, supervised restart (.tmp/restart_cc.flag), DM Zeke. Then a second wait;
 # still nothing ⇒ DM Zeke "both failed". The marker found ⇒ exits quietly (I stop/delete it).
