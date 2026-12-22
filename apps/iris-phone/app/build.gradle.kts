@@ -28,8 +28,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    sourceSets["main"].assets.srcDir(ui)
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("ui"))
 }
+tasks.named("preBuild") { dependsOn(ui) }       // srcDir(ui) does not: the APK kept an old page without a word
 
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
