@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 P="$ROOT/state/privacy_mode.json"; V="$ROOT/state/voice_deliberately_off.json"
 case "${1:-status}" in
   on)  printf '{"on": true, "since": "%s"}\n' "$(date +%FT%T)" > "$P"
-       [ -f "$V" ] || printf '{"off": true, "why": "privacy mode", "since": "%s"}\n' "$(date +%FT%T)" > "$V"
+       grep -Eq '"off": *true' "$V" 2>/dev/null || printf '{"off": true, "why": "privacy mode", "since": "%s"}\n' "$(date +%FT%T)" > "$V"
        echo "privacy ON: room mic muted now; eyes park within 5 min" ;;
   off) rm -f "$P"
        grep -q '"privacy mode"' "$V" 2>/dev/null && rm -f "$V"   # the quiet-hours timer re-mutes at night by itself

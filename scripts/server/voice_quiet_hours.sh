@@ -24,6 +24,7 @@ EOF
 NOW=$(date +%H:%M)
 # the "night" a time belongs to: before the end time it is still last night
 if [[ "$NOW" < "$END" ]]; then NIGHT=$(date -d yesterday +%F); else NIGHT=$(date +%F); fi
+muted() { grep -Eq '"off": *true' "$FLAG" 2>/dev/null; }   # the file with off:false = voice ON (the 09-05 trap)
 in_window() { [[ "$NOW" > "$START" || "$NOW" == "$START" || "$NOW" < "$END" ]]; }
 setcfg() { "$PY" - "$CFG" "$1" "$2" <<'EOF'
 import json, sys, time
@@ -40,7 +41,7 @@ EOF
 [ "$ENABLED" = "1" ] || exit 0
 if in_window; then
   [ "$OVERRIDE" = "$NIGHT" ] && exit 0
-  if [ ! -f "$FLAG" ]; then
+  if ! muted; then
     printf '{"off": true, "why": "quiet hours %s-%s (server)", "since": "%s"}\n' "$START" "$END" "$(date +%FT%T)" > "$FLAG"
     # Zeke 10-29: "mouth and ears on, but MUTED until the morning". The flag mutes the ROOM (host routes
     # voice replies to Discord, the ears loop sleeps); the units stay LOADED so there is no cold ~3 min
@@ -50,7 +51,15 @@ if in_window; then
     log "window open ($START-$END): voice MUTED (flag written; mouth + ears stay loaded)"
   fi
 else
-  if [ "$ACTIVE" = "1" ] && [ -f "$FLAG" ]; then
+  if [ "$ACTIVE" = "1" ] && [ -f "$ROOT/state/privacy_mode.json" ]; then
+    # privacy.sh on during the night found OUR flag and left it: hand the mute over instead of opening the room mic
+    printf '{"off": true, "why": "privacy mode", "since": "%s"}\n' "$(date +%FT%T)" > "$FLAG"
+    setcfg auto_off_active 0; setcfg last_action "handed_to_privacy"
+    log "window closed: privacy mode is ON, voice stays MUTED"
+  elif [ "$ACTIVE" = "1" ] && muted && ! grep -q '"why": "quiet hours' "$FLAG"; then
+    setcfg auto_off_active 0; setcfg last_action "left_deliberate_mute"
+    log "window closed: someone else's mute is set, left alone: $(tr -d '\n' < "$FLAG")"
+  elif [ "$ACTIVE" = "1" ] && [ -f "$FLAG" ]; then
     rm -f "$FLAG"
     systemctl --user start iris-mouth.service iris-ears.service
     setcfg auto_off_active 0; setcfg last_action "auto_on"
