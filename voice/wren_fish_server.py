@@ -1890,6 +1890,7 @@ def speak_progressive(text: str, style: dict | None = None, seed=None, speed: fl
     first_audio = -1.0
     fillers = 0
     n_chunks = 0
+    sink_lost = False
 
     def _write(a) -> bool:
         nonlocal first_audio
@@ -1910,6 +1911,10 @@ def speak_progressive(text: str, style: dict | None = None, seed=None, speed: fl
                 break
             n_chunks += 1
             if not _write(item):
+                if not _STOP.is_set():     # not a barge-in: the sink is gone. Stop the synth too, or it fills
+                    sink_lost = True       # wav_q (64) for nobody and the one GPU thread blocks for good
+                    _STOP.set()
+                    _log(f"audio sink lost mid-line: {text[:60]!r}")
                 break
         if not _STOP.is_set():
             try:
@@ -1934,7 +1939,8 @@ def speak_progressive(text: str, style: dict | None = None, seed=None, speed: fl
             stream.end({"mode": "progressive", "chunks": chunk_log, "failed": True})
         raise RuntimeError(f"progressive synthesis failed: {chunk_log[-1].get('error')}")
     out = {"chars": len(text), "first_audio_s": round(first_audio, 2) if first_audio > 0 else None,
-           "total_s": round(total_s, 1), "fillers": fillers, "chunks": chunk_log, "speed": speed}
+           "total_s": round(total_s, 1), "fillers": fillers, "chunks": chunk_log, "speed": speed,
+           "sink_lost": sink_lost}
     if DRYRUN:
         out["dryrun"] = stream.end({"mode": "progressive", "seed_default": DEFAULT_SEED, "chunks": chunk_log,
                                     "stats": ENGINE.stats.as_dict(), "total_s": round(total_s, 3)})
@@ -2161,7 +2167,8 @@ class Handler(BaseHTTPRequestHandler):
                     _log(f"progressive failed ({e!r}); plain fallback")
                     info = speak_plain(text, style, seed, speed)
                 fa = info.get("first_audio_s")
-                self._send(200, f"[fish-s2pro] spoke {info.get('chars', len(text))} chars "
+                self._send(200, ("[fish-s2pro] AUDIO SINK LOST mid-line; " if info.get("sink_lost") else "")
+                                + f"[fish-s2pro] spoke {info.get('chars', len(text))} chars "
                                 f"in {info.get('total_s')}s (first-audio {fa}s, "
                                 f"rtf {ENGINE.stats.rtf:.2f})")
             except Exception as e:

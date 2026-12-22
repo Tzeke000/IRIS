@@ -127,6 +127,7 @@ def _scan_and_reload() -> list[dict[str, Any]]:
         cached = _LOADED_MTIMES.get(str(py_file))
         if cached is not None and abs(mtime - cached) < 0.5:
             continue
+        _LOADED_MTIMES[str(py_file)] = mtime   # a file that fails to import is retried when it CHANGES, not every 5 s
         ok, msg = _try_load_file(py_file)
         entry = {"file": py_file.name, "ok": ok, "msg": msg, "ts": time.time()}
         results.append(entry)

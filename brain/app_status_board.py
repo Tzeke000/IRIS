@@ -88,6 +88,14 @@ def _root_block_device() -> str | None:
     return None
 
 
+def _is_my_brain(pid: int) -> bool:
+    """Helpers are `claude` processes too (own iris-worker-* units); theirs is not my model."""
+    try:
+        return "iris-worker-" not in open(f"/proc/{pid}/cgroup").read()
+    except OSError:
+        return os.name == "nt"   # the tower has no /proc; on Linux the process is already gone
+
+
 def live_model() -> str | None:
     """The model the LIVE claude process was started with (its --model flag) —
     the truth, not the launcher's pin. Falls back to IRIS_MODEL, then None."""
@@ -101,6 +109,8 @@ def live_model() -> str | None:
             try:
                 name = (proc.info.get("name") or "").lower()
                 if name not in ("claude", "claude.exe"):
+                    continue
+                if not _is_my_brain(proc.pid):
                     continue
                 cmd = proc.info.get("cmdline") or []
                 m = re.search(r"\x00--model[\x00=]([^\x00]+)", "\x00".join(cmd))   # SDK 0.2.201 passes --model=X, older ones --model X

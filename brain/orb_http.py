@@ -489,7 +489,9 @@ def snapshot() -> dict:
     # Phase 41: snapshot a consistent perception state at the top of the
     # function so face_results, person_id, confidence, expression are all
     # from the same instant (rather than each read independently).
-    _face_results_snap = list(_g.get("_face_results") or [])
+    # A parked/lost camera stops writing: the last face must not linger as "he's here" (30 s, as in inner_monologue).
+    _face_fresh = time.time() - float(_g.get("_face_results_ts") or 0.0) < 30.0
+    _face_results_snap = list(_g.get("_face_results") or []) if _face_fresh else []
     pid = _g.get("_recognized_person_id") or "unknown"
     conf = float(_g.get("_recognized_confidence") or 0.0)
     _expr_snap = str(_g.get("_current_expression") or "")
@@ -662,7 +664,7 @@ def snapshot() -> dict:
             "say_queue_depth": int(_g.get("_say_queue_depth") or 0),
         },
         "vision": {
-            "camera_active": _face_results_snap is not None,
+            "camera_active": _face_fresh,
             "face_count": len(_face_results_snap),
             "current_expression": _expr_snap,
             "attention_state": _attn_snap,

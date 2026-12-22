@@ -269,14 +269,16 @@ def _set_status_if_pending(path: Path, status: str, reason: Optional[str] = None
 def claim(request_id: str, owner: str, lease_s: float = _CLAIM_LEASE_S) -> bool:
     """Atomically claim a pending request for delivery: True iff it is still pending AND unclaimed,
     claimed by this same owner (renewal), or its lease has run out. Status stays "pending", so
-    chat_reply / wait_for_reply / is_pending behave exactly as before."""
+    chat_reply / wait_for_reply / is_pending behave exactly as before.
+    "expired" is claimable: it only means nobody picked it up within 10 min (one long tool call), and the
+    host already holds it - his message is late, not void. Answered and abandoned are not."""
     path = _request_path(str(request_id))
     with _xlock():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             return False
-        if not isinstance(data, dict) or data.get("status") != "pending":
+        if not isinstance(data, dict) or data.get("status") not in ("pending", "expired"):
             return False
         now = time.time()
         holder = data.get("claimed_by")

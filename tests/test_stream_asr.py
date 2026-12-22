@@ -519,3 +519,18 @@ def test_health_probe_off_ok_and_down(sidecar, tmp_path, monkeypatch):
     r = m.probe_stream_asr(c)
     assert r["status"] == "ok" and r["detail"]["chunk_ms"] == 160
     assert "stream_asr" in m.PROBES
+
+
+def test_speech_past_the_sidecar_cap_is_never_a_silently_cut_final(sidecar, monkeypatch):
+    """The host allows a 300 s utterance; the sidecar ignores audio past MAX_S (40 s) and still sends a 'final'.
+    That final used to BE the turn, so everything he said after 40 s vanished. It must fall back to whisper."""
+    path, start = sidecar
+    monkeypatch.setattr(server_mod, "MAX_S", 2.0)
+    start()
+    s = sasr.StreamSession(sock_path=path)
+    _feed_seconds(s, 3.0)
+    assert s.flush(2.0) is None and "cap" in (s.broken or "")
+    s = sasr.StreamSession(sock_path=path)
+    _feed_seconds(s, 1.9)
+    assert s.flush(2.0)["audio_s"] == pytest.approx(1.9, abs=0.01)
+    s.close()

@@ -310,6 +310,10 @@ class StreamSession:
                             except Exception:
                                 pass
                 elif t == "final":
+                    heard, fed = d.get("audio_s"), self.fed_samples / SAMPLE_RATE
+                    if heard is not None and heard < fed - 0.5:   # past its cap (MAX_S) it ignores audio
+                        self._break(f"sidecar cap: heard {heard:.0f} s of {fed:.0f} s")
+                        return
                     d["raw_text"] = d.get("text") or ""
                     d["text"] = postfix(d["raw_text"].strip())
                     if self.t_flush is not None:

@@ -45,6 +45,17 @@ def env():
     return out
 
 
+def brain_alive():
+    """A `claude` in iris-stack's own cgroup. `pgrep -x claude` alone also matched the helpers (iris-worker-* units)."""
+    for pid in sh(["pgrep", "-x", "claude"]).split():
+        try:
+            if "/iris-stack.service" in open(f"/proc/{pid}/cgroup").read():
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def check():
     gw = sh(["sh", "-c", "ip route | awk '/^default/{print $3; exit}'"])
     f = {
@@ -56,7 +67,7 @@ def check():
         "discord": sh(["curl", "-s", "-o", "/dev/null", "-m", "8", "-w", "%{http_code}", "https://discord.com/api/v10/gateway"], 10) not in ("", "000"),
         "tailscale": sh(["sh", "-c", "tailscale status --json 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin).get(\"BackendState\",\"\"))'"]),
         "units": {u: sh(["systemctl", "--user", "is-active", u]) for u in UNITS},
-        "brain_proc": bool(sh(["pgrep", "-x", "claude"])),
+        "brain_proc": brain_alive(),
         "uptime_s": float(open("/proc/uptime").read().split()[0]),
     }
     # One verdict, in the order Zeke should fix things (network first — nothing else works without it).

@@ -376,6 +376,11 @@ def _ears_on_boot(ctx: Ctx) -> None:
         while time.time() < deadline and getattr(wl, "_WHISPER", None) is None:
             time.sleep(1.0)
         st = core.cmd_call_start(ctx, {"silent": True, "mouth_deadline_s": 240.0})
+        while not st.get("core_ready") and not ctx.call_warm:
+            # 12-19: the mouth was ready 53 s after this gave up; nothing tried again until the next host start
+            print("[daemon] ears-on-boot: not ready yet - trying again", flush=True)
+            time.sleep(15.0)
+            st = core.cmd_call_start(ctx, {"silent": True, "mouth_deadline_s": 240.0})
         brief = {k: st.get(k) for k in ("mouth", "whisper", "smartturn", "prosody",
                                         "core_ready", "degraded")}
         print(f"[daemon] ears-on-boot: call_warm={ctx.call_warm} {brief}", flush=True)

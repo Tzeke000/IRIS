@@ -507,6 +507,25 @@ def _ev_first_audio_fill(eids, owner, first_speak_ts, wait_s=None, poll_s=0.5):
         _ev_err("first-audio stamp", e)
 
 
+_API_RETRIES: dict = {}
+
+
+def _retry_later(queue, item, loop):
+    """His message met an API error (network down, limit): offer it again after 1, 2, 4, 8, 16 min instead of
+    dropping it (12-11 18:45: an app message ended like this, was marked committed and never answered)."""
+    if item[0] not in ("discord", "orb", "letter") or not item[2]:
+        return
+    n = _API_RETRIES[item[2]] = _API_RETRIES.get(item[2], 0) + 1
+    if n > 5:
+        print("[host] giving up on " + item[0] + " " + str(item[2]) + " after 5 API errors", file=sys.stderr)
+        return
+    print("[host] API error ended this " + item[0] + " turn - retrying it in " + str(2 ** (n - 1)) + " min", flush=True)
+    if n == 1:
+        item = (item[0], "[again: an API error ended my turn on this - check I haven't answered already] " + str(item[1]),
+                *item[2:])
+    loop.call_later(60.0 * 2 ** (n - 1), lambda: asyncio.ensure_future(_enqueue(queue, item)))
+
+
 def _ev_take(entry):
     """Pop the event ids riding on one queue entry (never raises)."""
     try:
@@ -1187,6 +1206,18 @@ def _discord_msg_age_s(m):
         return 0.0
 
 
+def _discord_text(m):
+    """What he sent, including the parts that are not text: a photo with no caption used to be skipped
+    (empty content) while the cursor moved past it, so I never knew it existed."""
+    parts = [(m.get("content") or "").strip()]
+    for snap in m.get("message_snapshots") or []:                      # a forwarded message
+        inner = (snap or {}).get("message") or {}
+        parts.append("[forwarded] " + _discord_text(inner))
+    parts += ["[attachment: " + str(a.get("filename")) + "]" for a in m.get("attachments") or []]
+    parts += ["[sticker: " + str(x.get("name")) + "]" for x in m.get("sticker_items") or []]
+    return "\n".join(p for p in parts if p)
+
+
 async def discord_poller(token, queue, loop, baseline_id):
     """Every POLL_INTERVAL: pull new messages from Zeke, enqueue as (discord, text, id).
     Cursor is the persisted one (survives restarts AND _supervised respawns - no replay)."""
@@ -1224,7 +1255,7 @@ async def discord_poller(token, queue, loop, baseline_id):
             author = m.get("author", {}) or {}
             if author.get("id") != DISCORD_OWNER_ID or author.get("bot"):
                 continue
-            content = (m.get("content") or "").strip()
+            content = _discord_text(m)
             if content and _discord_msg_age_s(m) < DISCORD_CATCHUP_MAX_AGE_S:
                 age = _discord_msg_age_s(m)
                 if age >= 120:   # caught up after downtime: say so, it is not a live message
@@ -1909,6 +1940,8 @@ async def voice_reader(queue, loop, mic_gate):
             heard = await loop.run_in_executor(None, _daemon_listen_once)
             text, _vmeta = heard if heard else (None, None)
             _fail_streak = 0
+            if not heard:
+                await asyncio.sleep(0.25)    # an instant refusal (ok=false / capture error) must not spin
         except Exception as e:
             # Backoff (2026-07-20): repeated failures = daemon down. Log the
             # first few, then go quiet with a capped exponential sleep so an
@@ -2369,7 +2402,7 @@ def _inbox_drain():
     q = _INBOX["queue"]
     if q is None:
         return []
-    taken, held = [], []
+    taken, held, size, full = [], [], 0, False
     turn = _INBOX["turn"]
     guest_turn = bool(getattr(turn, "guest", False))
     while True:
@@ -2389,6 +2422,10 @@ def _inbox_drain():
         else:
             # guest speech / unverified room voice never enters a full-tool turn
             ok = src in INBOX_SOURCES and not is_guest_vr and not is_unverified_voice
+        if ok:
+            size += len(str(e[2][1])) + 200        # + its header line
+            full = full or bool(taken and size > INBOX_MAX_CHARS)
+            ok = not full                          # no room: it and all after it wait for the next checkpoint
         (taken if ok else held).append(e)
     for e in held:
         q.put_nowait(e)
@@ -3783,6 +3820,7 @@ class _TurnState:
         self.route_to_discord = False   # this turn's final text goes to Discord (mouth flagged off)
         self.guest = False              # 10-29: VR turn with a non-owner speaker -> talk-only tools
         self.muted_by_flag = False      # the flag went ON mid-turn; later sentences were withheld
+        self.api_failed = False         # the turn ended in an API error: its input was NOT handled
         self.hold = _hh.HoldDetector() if _hh else None
         self.voice_flag = _hh.VoiceFlagCache() if _hh else None
         # Round-2 fix 2.1: this voice turn's emotion (from mood_core) rides on every sentence.
@@ -3794,6 +3832,7 @@ class _TurnState:
         self.source = source
         self.route_to_discord = bool(route_to_discord)
         self.muted_by_flag = False
+        self.api_failed = False
         self.done = asyncio.Event()
         self.active = True
         if self.hold is not None:
@@ -3907,6 +3946,8 @@ async def stream_consumer(client, turn, boundary):
                 if not turn.active:
                     print("\n[host] (background segment - stop-hook rewake)", flush=True)
             speaking_turn = turn.active and turn.speak_out
+            if turn.active and isinstance(msg, AssistantMessage):
+                turn.api_failed = bool(getattr(msg, "error", None))   # the LAST message decides (a retry clears it)
             if turn.hold is not None and turn.active:
                 _api_err = getattr(msg, "error", None) if isinstance(msg, AssistantMessage) else None
                 if _api_err:
@@ -4193,23 +4234,16 @@ async def main():
             # Gated on EARS_ON and the daemon actually answering, so a down daemon just means
             # no ears (everything else still works) rather than a crash loop.
             if EARS_ON:
-                daemon_up = False
-                try:
-                    daemon_up = "pong" in await loop.run_in_executor(
-                        None, lambda: daemon_cmd("ping", timeout=3))
-                except Exception as e:
-                    print("[host] voice ears: OFF - daemon ping failed: " + repr(e), file=sys.stderr)
-                if daemon_up:
+                # No ping gate: voice_reader backs off by itself, so a daemon that is late or restarting at
+                # MY boot means ears a bit later, not no ears for the whole session.
+                tasks.append(asyncio.create_task(_supervised(
+                    "voice_reader", lambda: voice_reader(queue, loop, mic_gate))))
+                if MIC_WARDEN_ON:
                     tasks.append(asyncio.create_task(_supervised(
-                        "voice_reader", lambda: voice_reader(queue, loop, mic_gate))))
-                    if MIC_WARDEN_ON:
-                        tasks.append(asyncio.create_task(mic_warden(loop, mic_gate, turn)))
-                        print("[host] mic warden: ON - continuous mouth-gate (1/s daemon poll).")
-                    else:
-                        print("[host] mic warden: OFF - IRIS_MIC_WARDEN disabled.")
+                        "mic_warden", lambda: mic_warden(loop, mic_gate, turn))))
+                    print("[host] mic warden: ON - continuous mouth-gate (1/s daemon poll).")
                 else:
-                    print("[host] voice ears: OFF - daemon not answering on :"
-                          + str(DAEMON_ADDR[1]) + ".", file=sys.stderr)
+                    print("[host] mic warden: OFF - IRIS_MIC_WARDEN disabled.")
             else:
                 print("[host] voice ears: OFF - IRIS_EARS disabled.", file=sys.stderr)
 
@@ -4535,9 +4569,12 @@ async def main():
                 finally:
                     turn.active = False
                     _friend_ctx_end()
-                    if not _consumer_task.done():          # a turn that died did NOT handle its items
+                    _handled = not _consumer_task.done() and not turn.api_failed
+                    if _handled:                           # a turn that died did NOT handle its items
                         _discord_ack(_INBOX["turn_ids"])   # durable inbox: handled now, not before
-                    _ev_turn_end(not _consumer_task.done())   # V3: same moment, same condition (flag on only)
+                    elif turn.api_failed:
+                        _retry_later(queue, item, loop)
+                    _ev_turn_end(_handled)   # V3: same moment, same condition (flag on only)
                     if _ev_on():
                         _STREAM["turn_started_ts"] = None
                         _host_stream_beat(turn, force=True)
