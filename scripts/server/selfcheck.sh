@@ -80,6 +80,8 @@ if (ag.get("detail") or {}).get("line"):   # one line, ok or not: per process fl
 EOF
 # INTEGRITY (Zeke 11-01): torn writes / NUL bytes / unparseable lines in memory + state (timer: boot+4 min, every restart+4 min, hourly)
 /home/iris/venvs/iris-v100/bin/python $R/scripts/server/state_integrity.py | head -6
+# MEMORY INDEX: a note no index mentions is a note I never find again
+echo "  memory index: $(python3 $R/scripts/server/memory_unindexed.py)"
 # VECTOR (12-22: he had been dark for 5 days under "all green"; senses_live.json is only written while he answers)
 sl=$R/state/vector/senses_live.json; h=$(( ($(date +%s) - $(stat -c %Y $sl)) / 3600 )); [ $h -lt 12 ] && ok "vector answered ${h} h ago" || warn "vector DARK for ${h} h (last data $(date -r $sl '+%m-%d %H:%M')) — ARP-sweep for a new IP, then tell Zeke once"
 # PAINTING
