@@ -6,38 +6,49 @@ To the voice stack the gateway looks exactly like the tower:
   mic port   = scripts/mic_source.py protocol  (ears connect, get float32 mono PCM at 16 kHz)
   sink port  = scripts/audio_sink.py protocol  (mouth connects, sends float32 PCM; closing the socket = CUT)
   local port = HTTP: GET /frame[?facing=front] -> one JPEG from the phone
-                     GET /status              -> switches + mic level while I speak / while I don't (the echo check)
-                     GET /echo?mode=phone|webrtc -> which echo canceller the phone uses (it remembers)
+                     GET /status            -> switches + mic level while I speak / while I don't (the echo check)
+                     GET /echo?mode=raw|phone -> raw mic, echo removed here | the phone's own echo canceller
+                     GET /record?s=20       -> WAV: mic as it came | my voice as it played | what the ears got
+                     GET /play?do=pause|resume|flush -> hold, go on with, or drop the voice the phone still has
 `route_file` says whether the phone is the live mic/speaker right now ({"mic","sound"}, rewritten every
 second; older than 3 s = the gateway is gone, use the tower).
 
+Echo: the phone stamps each mic packet with its capture time and reports when each piece of my voice really
+plays, both on its own clock, so the canceller here (voice/iris_aec.py) gets an exact reference.
+
 Phone protocol. Text = JSON {"t": ...}; binary = sound, or an uplink JPEG. Sound is one Opus packet per
-message: mono, 20 ms, 16 kHz up (what the ears use) and 48 kHz down.
+message: mono, 20 ms, 16 kHz up (what the ears use) and 48 kHz down. Times = microseconds, i64le.
   up   {"t":"mic","on":bool} {"t":"camera","on":bool} {"t":"chat","text"} {"t":"cut_ok"} {"t":"no_frame","why"}
        {"t":"watch","what":["snapshot","board","history"]}    which feeds the screen shows right now ([] = screen off)
-       b"a" + sound  |  b"j" + JPEG
-  down {"t":"state","v"} {"t":"cut"} {"t":"note","text"} {"t":"frame","facing"} {"t":"feed","name","d"} {"t":"echo","mode"}  |  sound
+       b"a" + captured at + sound  |  b"p" + number (u32le) + plays at  |  b"j" + JPEG
+  down {"t":"state","v"} {"t":"cut"} {"t":"note","text"} {"t":"frame","facing"} {"t":"feed","name","d"}
+       {"t":"echo","mode"} {"t":"pause"} {"t":"resume"}  |  number (u32le) + sound
 The feeds are the desktop app's own read-only routes on orb_http, fetched here; nothing else of it is reachable.
 
 Private config (outside the repo, chmod 600): ~/.config/iris/phone_gateway.json
   {"bind": "<this server's tailnet address>", "port": 8790, "devices": {"<name>": "<sha256 of its token>"}}
+  "aec": "localvqe" cancels echo here (iris_aec's backend + its env); without it the phone's own canceller is used.
 usage:  phone_gateway.py             run
         phone_gateway.py add NAME    create or replace a device token; prints the pairing code once
 """
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextlib
 import hashlib
 import hmac
+import io
 import ipaddress
 import json
 import os
 import secrets
 import select
 import socket
+import struct
 import sys
 import time
+import wave
 from pathlib import Path
 
 import numpy as np
@@ -48,10 +59,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import opus  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]
+sys.path.append(str(REPO / "voice"))
+import iris_aec  # noqa: E402
+
 CONFIG = Path(os.environ.get("IRIS_PHONE_CONFIG") or Path.home() / ".config/iris/phone_gateway.json")
 DEFAULTS = {
     "port": 8790, "mic_port": 8791, "sink_port": 8792, "local_port": 8793,
-    "orb": "http://127.0.0.1:5876",
+    "orb": "http://127.0.0.1:5876", "aec": "",
     "status_file": str(REPO / "scratch/voice_status.json"),
     "route_file": str(REPO / "state/phone_route.json"),
 }
@@ -63,6 +77,7 @@ FEEDS = {                         # what the desktop app polls for the same view
 }
 FEED_S = 2.0
 LEAD_S = 0.25          # audio sent ahead of real time: covers wifi jitter, stays small for a cut
+REF_EARLY_MS = 60      # the canceller must see my voice a little before its echo (late = no cancelling at all)
 SOUND_LINGER_S = 120   # muting mid-answer must not throw the rest of the answer onto the tower
 
 
@@ -114,7 +129,11 @@ class Gateway:
         self.hear = opus.Decoder(MIC_SR)
         self.cut_at = 0.0
         self.played_until = 0.0
-        self.mic_power = {"speaking": None, "quiet": None}
+        self.echo = "raw" if cfg["aec"] else "phone"
+        self.seq = 0                          # number of the last piece of my voice sent to the phone
+        self.tape = None                      # /record: [(mic, my voice, cleaned), ...]
+        self.paused = False
+        self.new_echo_path()
         self.tasks: set[asyncio.Task] = set()
 
     # ---- the phone ----
@@ -135,10 +154,13 @@ class Gateway:
         self.camera_on = False
         self.watch = []
         self.hear = opus.Decoder(MIC_SR)
+        self.paused = False
+        self.new_echo_path()
         if old is not None:
             self.spawn(old.close())
         log(f"{name} connected")
         try:
+            await ws.send_json({"t": "echo", "mode": self.echo})
             await ws.send_json({"t": "state", "v": self.state})
             async for msg in ws:
                 if ws is not self.phone:
@@ -160,7 +182,12 @@ class Gateway:
     def on_binary(self, data: bytes) -> None:
         kind, body = data[:1], data[1:]
         if kind == b"a" and self.mic_on:
-            pcm = self.hear(body)
+            at = struct.unpack_from("<q", body)[0] / 1e6
+            raw = pcm = self.hear(body[8:])
+            if self.aec:
+                pcm = self.aec.process(raw, at)
+            if self.tape is not None:
+                self.tape.append((raw, self.played.read(at, raw.size), pcm))
             when = "speaking" if time.monotonic() < self.played_until else "quiet"
             now, avg = float(np.mean(pcm ** 2)), self.mic_power[when]
             self.mic_power[when] = now if avg is None else avg + (now - avg) / 100      # over the last ~2 s
@@ -169,8 +196,20 @@ class Gateway:
                 if q.full():
                     q.get_nowait()
                 q.put_nowait(pcm)
+        elif kind == b"p":
+            seq, at = struct.unpack("<Iq", body)
+            if (mine := self.sent.pop(seq, None)) is not None:
+                self.played.write(mine, at / 1e6)
         elif kind == b"j" and self.frame and not self.frame.done():
             self.frame.set_result(body)
+
+    def new_echo_path(self) -> None:
+        """A fresh connection or mode: the phone's clock and the room start over."""
+        self.sent = collections.OrderedDict()                 # my voice sent, not yet reported as played
+        self.played = iris_aec.RenderTimeline()          # my voice on the phone's clock
+        self.mic_power = {"speaking": None, "quiet": None}
+        self.aec = self.echo == "raw" and self.cfg["aec"] and iris_aec.EchoCanceller(
+            self.cfg["aec"], timeline=self.played, lead_ms=-REF_EARLY_MS) or None
 
     def on_text(self, m: dict) -> None:
         t = m.get("t")
@@ -268,13 +307,13 @@ class Gateway:
         # must be dropped on a cut, not played out first.
         hup = select.poll()
         hup.register(conn, select.POLLRDHUP | select.POLLHUP | select.POLLERR)
-        enc = opus.Encoder(VOICE_SR, 96000)
+        enc, as_heard = opus.Encoder(VOICE_SR, 96000), opus.Decoder(MIC_SR)
         resample = soxr.ResampleStream(sr, VOICE_SR, 1, dtype="float32")
         pending, voice = b"", np.empty(0, "f4")
         self.played_until = 0.0
         try:
             while self.phone is not None and not hup.poll(0):
-                if self.played_until - time.monotonic() > LEAD_S:
+                if self.paused or self.played_until - time.monotonic() > LEAD_S:
                     await asyncio.sleep(0.01)
                     continue
                 try:
@@ -287,12 +326,18 @@ class Gateway:
                     resample.clear()
                     voice = np.append(voice, np.zeros(-voice.size % enc.frame, "f4"))
                 while voice.size >= enc.frame:
-                    await self.phone.send_bytes(enc(voice[:enc.frame]))
+                    packet = enc(voice[:enc.frame])
+                    self.seq += 1
+                    self.sent[self.seq] = as_heard(packet)
+                    if len(self.sent) > 500:
+                        self.sent.popitem(last=False)
+                    await self.phone.send_bytes(struct.pack("<I", self.seq) + packet)
                     voice = voice[enc.frame:]
                     self.played_until = max(self.played_until, time.monotonic()) + 0.02
         finally:
             if self.mouth is conn:
                 self.mouth = None
+                self.paused = False
                 self.cut_at = self.played_until = time.monotonic()
                 await self.tell(t="cut")
 
@@ -335,11 +380,35 @@ class Gateway:
 
     async def set_echo(self, request):
         mode = request.query.get("mode")
-        if mode not in ("phone", "webrtc") or self.phone is None:
-            raise web.HTTPConflict(text="mode is phone or webrtc, and the phone must be connected")
-        self.mic_power = {"speaking": None, "quiet": None}
+        if mode not in ("raw", "phone"):
+            raise web.HTTPBadRequest(text="mode is raw or phone")
+        self.echo = mode
+        self.new_echo_path()
         await self.tell(t="echo", mode=mode)
-        return web.json_response({"mode": mode})
+        return web.json_response({"mode": mode, "cancelled_here_by": self.aec and self.aec.name})
+
+    async def play(self, request):
+        do = request.query.get("do")
+        if do not in ("pause", "resume", "flush"):
+            raise web.HTTPBadRequest(text="do is pause, resume or flush")
+        self.paused = do == "pause"
+        await self.tell(t="cut" if do == "flush" else do)
+        return web.json_response({"paused": self.paused})
+
+    async def record(self, request):
+        """To compare echo cancellers on the real phone. Lives in memory only, for as long as the request."""
+        self.tape = []
+        await asyncio.sleep(min(float(request.query.get("s", 20)), 120))
+        tape, self.tape = self.tape, None
+        if not tape:
+            raise web.HTTPConflict(text="nothing came from the microphone")
+        out = io.BytesIO()
+        with wave.open(out, "wb") as w:
+            w.setnchannels(3)
+            w.setsampwidth(2)
+            w.setframerate(MIC_SR)
+            w.writeframes((np.clip(np.concatenate([np.stack(t, 1) for t in tape]), -1, 1) * 32767).astype("<i2").tobytes())
+        return web.Response(body=out.getvalue(), content_type="audio/wav")
 
     # ---- housekeeping ----
     def write_route(self) -> None:
@@ -379,7 +448,7 @@ class Gateway:
         self.http = ClientSession(timeout=ClientTimeout(total=75))
         await site(c["bind"], c["port"], "/phone", self.phone_ws)
         await site("127.0.0.1", c["local_port"], "/frame", self.get_frame, ("/status", self.get_status),
-                   ("/echo", self.set_echo))
+                   ("/echo", self.set_echo), ("/play", self.play), ("/record", self.record))
         log("up")
         async with self.http:
             await asyncio.gather(self.tcp(c["mic_port"], self.serve_mic), self.tcp(c["sink_port"], self.serve_sink),

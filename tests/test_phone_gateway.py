@@ -2,9 +2,12 @@
 import asyncio
 import hashlib
 import importlib.util
+import io
 import json
 import socket
+import struct
 import time
+import wave
 from pathlib import Path
 
 import aiohttp
@@ -85,6 +88,8 @@ def mouth_connect(g, sr=24000):
 def test_refused_without_a_valid_token(tmp_path):
     async def body(g, s):
         url = f"http://127.0.0.1:{g.cfg['port']}/phone"
+        async with s.get(f"http://127.0.0.1:{g.cfg['local_port']}/status") as r:
+            assert (await r.json())["phone"] is False
         for kw in ({}, {"headers": {"Authorization": "Bearer wrong"}}, {"headers": {"Authorization": "Bearer "}},
                    {"params": {"token": TOKEN}}):
             with pytest.raises(aiohttp.WSServerHandshakeError) as e:
@@ -132,22 +137,68 @@ def test_wav_echo_through_fake_ears_and_mouth(tmp_path):
             while not g.ears:
                 await asyncio.sleep(0.01)
             enc = opus.Encoder(16000, 32000)
-            for f in np.append(said, np.zeros(960, "f4")).reshape(-1, 320):
-                await ws.send_bytes(b"a" + enc(f))
+            for i, f in enumerate(np.append(said, np.zeros(960, "f4")).reshape(-1, 320)):
+                await ws.send_bytes(b"a" + struct.pack("<q", i * 20_000) + enc(f))
             dec, back = opus.Decoder(48000), []
             while len(back) * 0.02 < 31 * 512 / 16000:          # every sample comes back, the last bit included
                 m = await ws.receive(timeout=5)
                 if m.type == aiohttp.WSMsgType.BINARY:
-                    back.append(dec(m.data))
+                    back.append(dec(m.data[4:]))
             (await loop).close()
             tone = np.abs(np.fft.rfft(np.concatenate(back)[4800:38400] * np.hanning(33600)))
             assert abs(np.argmax(tone) * 48000 / 33600 - 440) < 3
             assert 0.3 < np.abs(np.concatenate(back)[4800:38400]).max() < 0.5
             async with s.get(f"http://127.0.0.1:{g.cfg['local_port']}/status") as r:
                 assert -20 < (await r.json())["mic_dbfs_while_i"]["quiet"] < -5
-            async with s.get(f"http://127.0.0.1:{g.cfg['local_port']}/echo", params={"mode": "webrtc"}) as r:
-                assert r.status == 200 and (await next_text(ws, "echo"))["mode"] == "webrtc"
     scenario(tmp_path, body)
+
+
+def test_the_cancellers_reference_lines_up_with_the_mic(tmp_path, monkeypatch):
+    """The phone reports when each piece of my voice plays and when each mic piece was captured: put together they
+    must give the canceller my voice on the mic's own time, to the sample. (Real cancelling: README.)"""
+    import iris_aec
+
+    class Subtract:
+        name = "subtract"
+
+        def render(self, f):
+            self.f = f
+
+        def capture(self, f):
+            return np.clip(f.astype("i4") - self.f, -32768, 32767).astype("<i2")
+    monkeypatch.setattr(iris_aec, "_make_backend", lambda name, **kw: Subtract())
+    monkeypatch.setattr(gw, "REF_EARLY_MS", 0)
+
+    async def body(g, s):
+        local = f"http://127.0.0.1:{g.cfg['local_port']}"
+        async with phone(g, s) as ws:
+            assert (await next_text(ws, "echo"))["mode"] == "raw"
+            await mic_on(g, ws)
+            c = await asyncio.to_thread(mouth_connect, g, 48000)
+            t = np.arange(48000) / 48000
+            c.sendall((0.3 * np.sin(2 * np.pi * (300 + 400 * t) * t)).astype("<f4")[:4096].tobytes())
+            enc, dec, air = opus.Encoder(16000, 64000), opus.Decoder(16000), 5_000_000
+            tape = asyncio.create_task(s.get(local + "/record", params={"s": "1"}))
+            await asyncio.sleep(0.1)
+            for _ in range(4):
+                while (m := await ws.receive(timeout=5)).type != aiohttp.WSMsgType.BINARY:
+                    pass
+                mine = dec(m.data[4:])
+                await ws.send_bytes(b"p" + m.data[:4] + struct.pack("<q", air))        # it plays now ...
+                await ws.send_bytes(b"a" + struct.pack("<q", air) + enc(mine))         # ... and the mic hears it
+                air += 20_000
+            wav = wave.open(io.BytesIO(await (await tape).read()))
+            mic, voice, ears = np.frombuffer(wav.readframes(9999), "<i2").reshape(-1, 3).T.astype("f4")
+            print("rms mic/voice/ears:", *(round(float(np.sqrt(np.mean(x ** 2)))) for x in (mic, voice, ears)))
+            lag = 104                                       # the mic's own Opus trip, 6.5 ms
+            assert np.corrcoef(mic[lag:], voice[:-lag])[0, 1] > 0.95
+            for do in ("pause", "resume"):
+                async with s.get(local + "/play", params={"do": do}) as r:
+                    assert r.status == 200 and await next_text(ws, do)
+            async with s.get(local + "/echo", params={"mode": "phone"}) as r:
+                assert (await r.json())["cancelled_here_by"] is None and (await next_text(ws, "echo"))["mode"] == "phone"
+            c.close()
+    scenario(tmp_path, body, aec="any")
 
 
 @pytest.mark.parametrize("ahead_s, limit", [(0.15, 0.2), (99, 0.5)], ids=["paced like fish", "unpaced"])

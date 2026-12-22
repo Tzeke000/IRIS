@@ -29,8 +29,6 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     sourceSets["main"].assets.srcDir(ui)
-    sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("jniLibs"))    // echo/build.sh, once
-    defaultConfig.ndk.abiFilters += listOf("arm64-v8a", "x86_64")
 }
 
 dependencies {

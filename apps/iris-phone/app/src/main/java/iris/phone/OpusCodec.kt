@@ -5,25 +5,24 @@ import android.media.MediaFormat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** Android's own Opus codec, used synchronously: one 20 ms piece in, whatever is ready out. Mono. */
+/** Android's own Opus codec, used synchronously: one 20 ms piece in, whatever is ready out. Mono.
+ * Each piece carries a number (its time, or its place in the stream) that comes out with it. */
 class OpusCodec private constructor(private val codec: MediaCodec) {
     private val info = MediaCodec.BufferInfo()
-    private var pts = 0L
 
-    fun convert(input: ByteArray): List<ByteArray> {
+    fun convert(input: ByteArray, tag: Long): List<Pair<Long, ByteArray>> {
         val at = codec.dequeueInputBuffer(20_000)
         if (at >= 0) {
             codec.getInputBuffer(at)!!.run { clear(); put(input) }
-            codec.queueInputBuffer(at, 0, input.size, pts, 0)
-            pts += 20_000
+            codec.queueInputBuffer(at, 0, input.size, tag, 0)
         }
-        val out = ArrayList<ByteArray>()
+        val out = ArrayList<Pair<Long, ByteArray>>()
         while (true) {
             val i = codec.dequeueOutputBuffer(info, if (out.isEmpty()) 10_000 else 0)
             if (i == MediaCodec.INFO_TRY_AGAIN_LATER) return out
             if (i < 0) continue                                     // format change
             if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && info.size > 0)
-                out += ByteArray(info.size).also { codec.getOutputBuffer(i)!!.run { position(info.offset); get(it) } }
+                out += info.presentationTimeUs to ByteArray(info.size).also { codec.getOutputBuffer(i)!!.run { position(info.offset); get(it) } }
             codec.releaseOutputBuffer(i, false)
         }
     }
