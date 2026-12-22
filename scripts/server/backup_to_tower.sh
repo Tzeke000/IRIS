@@ -29,12 +29,13 @@
 #   --keep-local   also copy the finished archive (+ .sha256) into DIR (restore testing).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
-DRY=0; KEEP_LOCAL=""
+DRY=0; KEEP_LOCAL=""; FORCE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1;;
     --keep-local) KEEP_LOCAL=$2; shift;;
-    *) echo "usage: $0 [--dry-run] [--keep-local DIR]" >&2; exit 2;;
+    --force) FORCE=1;;
+    *) echo "usage: $0 [--dry-run] [--keep-local DIR] [--force]" >&2; exit 2;;
   esac; shift
 done
 TOWER="${IRIS_TOWER_SSH:-tower}"
@@ -44,6 +45,11 @@ PY="$HOME/venvs/iris-v100/bin/python"; [ -x "$PY" ] || PY=python3
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30)
 ps_remote() { "${SSH[@]}" "$TOWER" "powershell -NoProfile -Command \"$1\"" | tr -d '\r'; }
 say() { echo "[backup] $*" >&2; }
+# (12-21) the timer fires twice a day (03:40 + 13:40) because the tower is sometimes OFF at night (Zeke powers it down,
+#   12-20/12-21 both failed). A run within 20 h of the last "backup ok" is skipped, so the 13:40 one only catches up.
+LAST_OK=$(grep ' backup ok: ' "$ROOT/state/backup.log" 2>/dev/null | tail -1 | cut -c1-19)
+if [ "$FORCE$DRY" = 00 ] && [ -n "$LAST_OK" ] && [ $(( $(date +%s) - $(date -d "$LAST_OK" +%s) )) -lt 72000 ]; then
+  say "skip: last backup ok at $LAST_OK (< 20 h ago; --force to run anyway)"; exit 0; fi
 fail() {   # $1 = why, $2 = exit code. A failed run never writes "backup ok", so the watchdog's 36 h check fires.
   say "FAILED: $1"
   [ "$DRY" = 1 ] || echo "$(date '+%F %T') backup FAILED: $1" >> "$ROOT/state/backup.log"

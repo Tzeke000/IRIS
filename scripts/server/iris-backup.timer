@@ -1,8 +1,10 @@
 [Unit]
-Description=Iris nightly backup to the tower (03:40, catches up after downtime)
+Description=Iris nightly backup to the tower (03:40 + 13:40 catch-up)
 
 [Timer]
 OnCalendar=*-*-* 03:40:00
+# 13:40 = catch-up when the tower was off at night (the script skips if a backup is < 20 h old)
+OnCalendar=*-*-* 13:40:00
 Persistent=true
 RandomizedDelaySec=300
 
