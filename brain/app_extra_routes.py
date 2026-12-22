@@ -282,7 +282,7 @@ def brains(root: Path) -> dict[str, Any]:
         "host": {
             "model": model,
             "provider": "Claude (Anthropic)",
-            "runs_on": "the tower (Claude Code host)",
+            "runs_on": "the server (Claude Code host)",
             "note": "My cognition. brain/* modules that need an LLM route through brain.iris_llm to me.",
         },
         "little_brain": {

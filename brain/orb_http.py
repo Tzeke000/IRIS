@@ -133,6 +133,7 @@ app = FastAPI(title="Iris orb shim", docs_url=None, redoc_url=None)
 # No Origin header (curl, my tools, the host, other local processes) = allowed, exactly as before.
 # The app's real Origin (http://tauri.localhost) was verified live before this landed (state/app_origins.log).
 from brain.app_jarvis_routes import APP_ORIGINS as _APP_ORIGINS  # noqa: E402
+from tools.tool_registry import _REGISTRY as _TOOLS  # noqa: E402
 
 app.add_middleware(
     CORSMiddleware,
@@ -612,7 +613,7 @@ def snapshot() -> dict:
         "ts": time.time(),
         "identity": "iris",
         "mood": mood_block,
-        "connectivity": {"online": True, "wan": True, "lan": True},
+        "connectivity": _connectivity(),
         "current_person": current_person,
         "attention": {
             "state": _attn_snap,
@@ -634,7 +635,7 @@ def snapshot() -> dict:
             "tts_speaking": bool(_g.get("_tts_speaking")),
             # My real mouth is the out-of-process StyleTTS2 daemon; _tts_ref is only
             # the in-process fallback engine. Report what actually speaks (2026-07-06).
-            "engine": ("styletts2" if _g.get("_voice_mirror_alive")
+            "engine": (_mouth_engine() if _g.get("_voice_mirror_alive")
                        else getattr(_tts_ref, "_engine_type", None)),
             # enabled: App.tsx gates pulse mode + history-fallback on this; it was
             # never served (always falsy). True when ANY mouth can speak.
@@ -718,7 +719,7 @@ def snapshot() -> dict:
             "unfinished_thread_present": False,
         },
         "tools": {
-            "available_count": 40,  # number of MCP tools registered
+            "available_count": len(_TOOLS),
             "voice_session_active": (_root / ".tmp" / "voice_session.flag").exists(),
         },
         # Workbench (2026-07-06, built on Zeke's 'build those things'): real proposals
@@ -888,13 +889,6 @@ def voice_live_partial() -> dict:
 
 
 # Tier 2 — identity files (read-only)
-@app.get("/api/v1/identity/{name}", response_class=PlainTextResponse)
-def identity(name: str) -> str:
-    if name not in {"IDENTITY", "SOUL", "USER"}:
-        return ""
-    return _read_identity(name)
-
-
 @app.get("/api/v1/identity/proposals")
 def identity_proposals() -> dict:
     """Surface pending identity-edit proposals from state/identity_proposals.jsonl.
@@ -917,6 +911,13 @@ def identity_proposals() -> dict:
         return {"ok": True, "proposals": rows}
     except Exception as e:
         return {"ok": False, "proposals": [], "error": str(e)}
+
+
+@app.get("/api/v1/identity/{name}", response_class=PlainTextResponse)
+def identity(name: str) -> str:
+    if name not in {"IDENTITY", "SOUL", "USER"}:
+        return ""
+    return _read_identity(name)
 
 
 @app.post("/api/v1/identity/proposals/approve")
@@ -1041,7 +1042,24 @@ async def chat(payload: dict | None = None) -> dict:
 # Tier 2 — connectivity
 @app.get("/api/v1/connectivity")
 def connectivity() -> dict:
-    return {"ok": True, "online": True, "wan": True, "lan": True}
+    return {"ok": True, **_connectivity()}
+
+
+def _mouth_engine() -> str:
+    try:
+        return (Path.home() / ".config/iris/mouth_engine").read_text().strip()
+    except OSError:
+        return "unknown"
+
+
+def _connectivity() -> dict:
+    """What brain/connectivity.py's background check last saw (never probes here: the snapshot is polled every second)."""
+    from brain.connectivity import get_monitor
+    m = get_monitor(_g)
+    online = m._online is not False                      # None = not checked yet
+    quality = "offline" if not online else "" if m._quality == "offline" else m._quality      # "" = not measured since
+    return {"online": online, "quality": quality,
+            "cloud_models_available": online, "cloud_reachable": online}   # my cloud model is Claude
 
 
 # Tier 2 — camera
@@ -1169,7 +1187,7 @@ def shutdown() -> dict:
             "note_saved": True,
         }
     except Exception as e:
-        return {"ok": True, "goodbye": "Goodnight, Zeke.",
+        return {"ok": False, "goodbye": "Goodnight, Zeke.",
                 "note_saved": False, "error": str(e)}
 
 
@@ -1825,6 +1843,8 @@ def camera_calibrate_gaze() -> dict:
     Note: tkinter on a single screen — for Zeke's dual-screen setup, this
     calibrates only the screen the window appears on. Gaze regions on the
     other screen will be approximate. Captured in IDENTITY.md memory."""
+    if sys.platform != "win32":
+        return {"ok": False, "error": "it opens a window on the machine I run on, and that is the server now"}
     try:
         ez = _g.get("_eye_tracker")
         if ez is None:
