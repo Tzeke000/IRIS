@@ -77,6 +77,16 @@ def s_hang(pg):
     return not status(pg).startswith("here"), {"after_s": round(time.time() - t0), "status": status(pg)}
 
 
+def s_badreply(pg):
+    """One reply with a field missing blanked the whole window until a restart."""
+    get("/_ctl?badboard=1")
+    time.sleep(4)
+    during = pg.inner_text("body")[:80]
+    get("/_ctl?badboard=0")
+    time.sleep(8)
+    return "retrying" in during and status(pg) != "", {"during": during, "after": status(pg)}
+
+
 def main():
     dist = f"{WORK}/{PORT}"
     shutil.copytree(f"{WORK}/dist", dist)
