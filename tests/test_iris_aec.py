@@ -212,3 +212,12 @@ def test_auto_falls_back_to_something():
 def test_unknown_backend_raises():
     with pytest.raises(ValueError):
         A.EchoCanceller(backend="bogus")
+
+
+def test_positive_lead_hands_the_canceller_the_reference_early():
+    """12-22: the sign was backwards, so the default 40 ms made the reference LATE: 0.1 dB of echo removed instead of 54+."""
+    tl = A.RenderTimeline()
+    tl.write(np.arange(1, 16001, dtype=np.float32) / 16000, 100.0)
+    ec = A.EchoCanceller("none", timeline=tl, lead_ms=40)
+    ec._t_next = 100.5
+    assert ec._next_render()[0] == pytest.approx(0.54, abs=1e-3)

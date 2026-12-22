@@ -363,7 +363,7 @@ class EchoCanceller:
       * push_render(x): render samples in capture order (offline benches, or a caller that
         already aligned them) - consumed one 10 ms frame per capture frame;
       * timeline=RenderTimeline + process(x, t_capture=...): the canceller reads, for each
-        capture frame, what the speaker was playing at that time minus `lead_ms` (AEC3 needs
+        capture frame, what the speaker plays `lead_ms` LATER, i.e. the reference is early (AEC3 needs
         render to LEAD the echo; it estimates the rest of the delay itself).
 
     Stats (for health + the bench): frames, render_active_frames, erle_db (running, over frames
@@ -398,7 +398,7 @@ class EchoCanceller:
 
     def _next_render(self) -> np.ndarray:
         if self.timeline is not None and self._t_next is not None:
-            return self.timeline.read(self._t_next - self.lead_s, FRAME)
+            return self.timeline.read(self._t_next + self.lead_s, FRAME)
         if self._ren_buf.size >= FRAME:
             f, self._ren_buf = self._ren_buf[:FRAME], self._ren_buf[FRAME:]
             return f

@@ -209,7 +209,7 @@ class Gateway:
         self.played = iris_aec.RenderTimeline()          # my voice on the phone's clock
         self.mic_power = {"speaking": None, "quiet": None}
         self.aec = self.echo == "raw" and self.cfg["aec"] and iris_aec.EchoCanceller(
-            self.cfg["aec"], timeline=self.played, lead_ms=-REF_EARLY_MS) or None
+            self.cfg["aec"], timeline=self.played, lead_ms=REF_EARLY_MS) or None
 
     def on_text(self, m: dict) -> None:
         t = m.get("t")
