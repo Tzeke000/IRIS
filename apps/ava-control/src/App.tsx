@@ -1534,6 +1534,11 @@ export default function App() {
         return;
       }
 
+      if (response.request_id) {   // delivered, but my turn is longer than the server's 60 s wait: the answer comes via history
+        setLastChatErr("I have your message. I'm still busy; my answer will show up in the chat.");
+        return;
+      }
+
       // 2) Empty / missing reply — sync from canonical history (Gradio path may have updated it)
       pushEvent("Chat: empty reply field — refreshing /api/v1/chat/history");
       const msgs = await pollChatHistory();
@@ -1579,11 +1584,12 @@ export default function App() {
       void refreshSnapshotOnly();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      setChatInput(t);   // it never reached me: give the words back instead of losing them
       pushEvent(`Chat send error: ${msg}`);
       if (msg.includes("404")) {
         setLastChatErr("Chat endpoint not yet wired. Expected path: /api/v1/chat");
       } else {
-        setLastChatErr(msg);
+        setLastChatErr(`Not sent, try again (${msg})`);
       }
     } finally {
       setChatBusy(false);
@@ -1591,10 +1597,7 @@ export default function App() {
     }
   };
 
-  const sendChat = async () => {
-    await sendChatText(chatInput);
-    setChatInput("");
-  };
+  const sendChat = () => sendChatText(chatInput);
 
   const applyModelOverride = async () => {
     setRouteMsg("");
@@ -2364,6 +2367,7 @@ export default function App() {
                   : ""}
         </div>
         {/* Inner thoughts moved into the Chat tab (Zeke 10-07) — the middle of the page is my eye. */}
+        {lastChatErr ? <p className="op-error">{lastChatErr}</p> : null}
         <div className="presence-input-row iris-composer" data-iris="composer">
           <input
             type="text"

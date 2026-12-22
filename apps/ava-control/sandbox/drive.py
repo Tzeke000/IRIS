@@ -37,6 +37,26 @@ def s_drop(pg):
     return shown == 1 and not pg.get_by_text("Drop file for Iris").count() and sent == ["[Dropped file: D:/x.txt]"], sent
 
 
+def s_sendfail(pg):
+    """A message that failed to send vanished from the box, the chat and the page, with no error."""
+    get("/_ctl?chat=fail")
+    pg.fill(BOX, "feed the cat at nine")
+    pg.press(BOX, "Enter")
+    time.sleep(6.5)      # longer than the 5 s history poll that wiped it
+    err = pg.locator(".presence-stage .op-error").all_inner_texts()
+    return pg.input_value(BOX) == "feed the cat at nine" and any("Not sent" in e for e in err), [pg.input_value(BOX), err]
+
+
+def s_slowreply(pg):
+    """A turn over 60 s said nothing on the main page and 'No reply ... try again' in the chat tab (so he sends it twice)."""
+    get("/_ctl?chat=timeout")
+    pg.fill(BOX, "a long question")
+    pg.press(BOX, "Enter")
+    time.sleep(2)
+    err = pg.locator(".presence-stage .op-error").all_inner_texts()
+    return pg.input_value(BOX) == "" and any("I have your message" in e for e in err), err
+
+
 def main():
     dist = f"{WORK}/{PORT}"
     shutil.copytree(f"{WORK}/dist", dist)
