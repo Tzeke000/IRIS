@@ -159,7 +159,7 @@ export function useWidgetGuide() {
         }
         case "open": await invoke("desk_open", { app: dk.app ?? "", arg: dk.arg ?? null }); break;
         case "taskbar": {                                   // click MY app's icon on the taskbar, like a person would
-          const t = await getJson<{ ok: boolean; x?: number; y?: number; error?: string }>("/api/v1/app/guide/taskbar_icon");
+          const t = await postJson<{ ok: boolean; x?: number; y?: number; error?: string }>("/api/v1/app/guide/taskbar_icon", {});
           if (!t?.ok || t.x === undefined || t.y === undefined) { report(seq, "note", `taskbar: ${t?.error}`); break; }
           await glideMouse({ x: t.x, y: t.y }, dk.ms ?? 1100);
           await sleep(250);

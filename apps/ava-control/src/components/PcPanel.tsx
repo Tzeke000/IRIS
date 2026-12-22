@@ -20,7 +20,7 @@ export default function PcPanel() {
     if (dragging.current) return;
     try { setAu(await getJson<Audio>("/api/v1/app/pc/audio")); } catch (e) { setMsg(String(e)); }
   }, []);
-  useEffect(() => { void load(); const iv = setInterval(() => void load(), 3000); return () => clearInterval(iv); }, [load]);
+  useEffect(() => { void load(); const iv = setInterval(() => void load(), 15_000); return () => clearInterval(iv); }, [load]);
 
   const send = async (path: string, body: unknown) => {
     try {

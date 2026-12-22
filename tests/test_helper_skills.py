@@ -72,8 +72,8 @@ def test_cwd_counts_and_named_skill_wins():
     assert core("please load skill blender-vse-python and fix the edit")[0] == "blender-vse-python"
 
 
-def test_no_match_gets_default_and_noise_words_do_not_pull_lumen():
-    assert core("Fix a typo in README.md") == ["helper-fleet-ops"]
+def test_no_match_gets_lean_code_only_and_noise_words_do_not_pull_lumen():
+    assert core("Fix a typo in README.md") == ["lean-code"]
     # the commit trailer names the model "Claude Opus" - must not pull VR audio (11-22 false positive)
     assert "vrgame-audio-voice" not in core("LUMEN fix. Co-Authored-By: Claude Opus 5.5")
 
@@ -140,7 +140,7 @@ def test_helper_sh_prepends_and_verifies(tmp_path):
     run = f["run.sh"]
     assert "--session-id" in run and "helper_skills.py verify" in run and "SKILLS_LINE" in run
     assert ("--add-dir" in run) != (ROOT / ".claude" / "skills").is_dir()   # only when cwd has no skills
-    assert "skills lumen-change-impact" in p.stderr
+    assert "lumen-change-impact" in p.stderr
 
 
 def test_helper_sh_foreign_cwd_gets_add_dir_and_extra_skills(tmp_path):

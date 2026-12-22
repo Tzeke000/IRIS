@@ -15,10 +15,6 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
-# These tools are Windows-only (ctypes.windll); skip cleanly on the Linux server.
-if sys.platform != "win32":
-    pytest.skip("Windows-only tools (ctypes.windll)", allow_module_level=True)
-
 # ── reminders: time parsing + validation ─────────────────────────────────────
 from tools.system import reminder_task_tool as rt  # noqa: E402
 
@@ -49,7 +45,6 @@ def test_parse_when_rejects(bad):
 
 def test_reminder_add_validation(monkeypatch, tmp_path):
     monkeypatch.setattr(rt, "STORE", tmp_path / "reminders.json")
-    monkeypatch.setattr(rt, "_ps", lambda cmd: (_ for _ in ()).throw(AssertionError("must not register a task")))
     assert rt._tool_reminder({"action": "add", "text": "", "when": "in 1h"}, {})["ok"] is False
     assert rt._tool_reminder({"action": "add", "text": "x", "when": "in 5s"}, {})["ok"] is False
     assert rt._tool_reminder({"action": "add", "text": "x", "when": "nonsense"}, {})["ok"] is False
@@ -57,15 +52,45 @@ def test_reminder_add_validation(monkeypatch, tmp_path):
     assert rt._tool_reminder({"action": "list"}, {}) == {"ok": True, "reminders": []}
 
 
-def test_reminder_add_registers_and_lists(monkeypatch, tmp_path):
+def test_reminder_add_lists_and_fires_once_when_due(monkeypatch, tmp_path):
+    """The timer path (server, 12-22): nothing before the due time, one DM after it, a failed DM is retried."""
+    import types
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import fire_reminder as fr
     monkeypatch.setattr(rt, "STORE", tmp_path / "reminders.json")
-    seen = {}
-    monkeypatch.setattr(rt, "_ps", lambda cmd: (seen.setdefault("cmd", cmd), (0, "Ready"))[1])
+    monkeypatch.setattr(fr, "STORE", tmp_path / "reminders.json")
+    monkeypatch.setattr(fr, "LOG", tmp_path / "log.jsonl")
+    monkeypatch.setattr(sys, "argv", ["fire_reminder.py"])
+    dms, notes, status = [], [], [500]
+
+    def post(url, json=None, **k):
+        if url.endswith("/messages"):
+            dms.append(json["content"])
+        return types.SimpleNamespace(status_code=status[0], json=lambda: {"id": "1"})
+    monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(post=post))
+    monkeypatch.setitem(sys.modules, "discord_dm_user", types.SimpleNamespace(load_token=lambda: "t"))
+    monkeypatch.setitem(sys.modules, "_private", types.SimpleNamespace(priv=lambda k: "u"))
+    from brain import iris_chat
+    monkeypatch.setattr(iris_chat, "submit", lambda t, **k: notes.append(t))
+
     r = rt._tool_reminder({"action": "add", "text": "stretch", "when": "in 3h"}, {})
-    assert r["ok"] and r["task"].startswith("Iris-Reminder-")
-    assert "StartWhenAvailable" in seen["cmd"] and "pythonw.exe" in seen["cmd"]
-    lst = rt._tool_reminder({"action": "list"}, {})["reminders"]
-    assert lst and lst[0]["text"] == "stretch" and lst[0]["status"] == "pending"
+    assert r["ok"]
+    assert rt._tool_reminder({"action": "list"}, {})["reminders"][0]["status"] == "pending"
+    assert fr.main() == 0 and dms == []                        # not due yet
+    rt.update_row(r["id"], due_ts=1.0)
+    assert fr.main() == 1 and notes == []                      # Discord down: stays pending
+    status[0] = 200
+    assert fr.main() == 0 and fr.main() == 0
+    assert len(dms) == 2 and len(notes) == 1                   # one failed try + one delivery, never a repeat
+    assert rt._tool_reminder({"action": "list"}, {})["reminders"] == []
+
+
+def test_safe_restart_asks_the_supervisor(monkeypatch, tmp_path):
+    from tools.system import safe_restart_tool as sr
+    monkeypatch.setattr(sr, "_check_recent_memory_save", lambda: {"ok": True})
+    monkeypatch.setattr(sr, "supervisor_pid", lambda: None)
+    assert sr._safe_restart({}, {"BASE_DIR": tmp_path})["error"] == "supervisor_not_running"
+    assert not (tmp_path / ".tmp" / "restart_cc.flag").exists()
 
 
 # ── app routes: security helpers ─────────────────────────────────────────────
@@ -163,18 +188,23 @@ def test_place_map_needs_input():
 
 
 # ── pc tool: argument handling (no audio changes) ────────────────────────────
-from tools.system import pc_control_tool as pc  # noqa: E402
+win_only = pytest.mark.skipif(sys.platform != "win32", reason="ctypes.windll")
+if sys.platform == "win32":
+    from tools.system import pc_control_tool as pc  # noqa: E402
 
 
+@win_only
 def test_pc_rejects_unknown():
     r = pc._tool_pc({"action": "format_c"}, {})
     assert r["ok"] is False and "actions" in r
 
 
+@win_only
 def test_pc_media_rejects_bad_key():
     assert pc._tool_pc({"action": "media", "key": "explode"}, {})["ok"] is False
 
 
+@win_only
 def test_pc_window_missing():
     assert pc._tool_pc({"action": "window", "title": "no-such-window-zz9", "op": "focus"}, {})["ok"] is False
 

@@ -5,6 +5,8 @@
 [Unit]
 Description=Iris VR-temple ears (per-speaker speech-to-text: bot spool -> faster-whisper on the V100 -> state/vr_temple/heard.jsonl)
 After=network-online.target
+# only while I am in VR: enabled at boot, it held 2.2 GB of GPU memory for days with nobody there (12-22)
+ConditionPathExists=!%h/IRIS/state/vr_temple/presence_deliberately_off.json
 
 [Service]
 Type=simple

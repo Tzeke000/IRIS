@@ -29,7 +29,8 @@ def test_vr_temple_speak_counts_as_speaking():
     assert h._is_speak_tool(Blk("mcp__iris__iris_tool_call", {"name": "voice_speak", "params": {}}))
 
 
-def test_no_heads_down_cue_on_vr_turns():
+def test_no_heads_down_cue_on_vr_turns(monkeypatch):
+    monkeypatch.setattr(h, "_zeke_away", lambda: False)        # it reads live presence: red whenever he was really away
     n = h.HEADS_DOWN_MIN_TOOLS
     assert not h._heads_down_cue_due("vr", False, False, n + 3, False)
     assert h._heads_down_cue_due("discord", False, False, n, False)          # a heads-down Discord job still pings

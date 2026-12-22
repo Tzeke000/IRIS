@@ -2311,20 +2311,9 @@ def restart_self(
                     "flag_written": False,
                 }
 
-        # Watchdog liveness check — look for an iris_watchdog.ps1 process.
-        watchdog_running = False
-        try:
-            import subprocess
-            result = subprocess.run(
-                ["powershell.exe", "-NoProfile", "-Command",
-                 "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe' OR Name='pwsh.exe'\" "
-                 "| Where-Object { $_.CommandLine -like '*iris_watchdog*' } "
-                 "| Select-Object -First 1 ProcessId | ForEach-Object { $_.ProcessId }"],
-                capture_output=True, text=True, timeout=5,
-            )
-            watchdog_running = bool(result.stdout.strip())
-        except Exception:
-            pass
+        # Who acts on the flag: the supervisor loop (scripts/server/iris_supervise.sh).
+        from tools.system.safe_restart_tool import supervisor_pid
+        watchdog_running = supervisor_pid() is not None
 
         # Drop the trigger flag with reason text.
         reason_text = str(reason or "iris requested restart")[:500]
@@ -2341,10 +2330,9 @@ def restart_self(
                 "This session will be killed; the new one reads memory + "
                 "handoff on wake."
                 if watchdog_running else
-                "WARNING: watchdog process not detected. The flag is dropped "
-                "but nothing will respawn CC until the watchdog is started "
-                "(scripts/iris_watchdog.ps1). Tell Zeke to start it, or "
-                "delete the flag if you want to abort the restart."
+                "WARNING: iris_supervise.sh is not running. The flag is dropped "
+                "but nothing will respawn CC. Delete .tmp/restart_cc.flag to "
+                "abort, or have Zeke start the stack."
             ),
         }
     except Exception as e:

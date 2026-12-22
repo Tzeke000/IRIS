@@ -11,7 +11,6 @@ else in between"). Installed by brain.app_extra_routes.install() — so they lan
   GET    /api/v1/app/pc/audio                        master volume + per-app sessions + Spotify now-playing
   POST   /api/v1/app/pc/volume      {percent} | {app, percent?, mute?} | {mute: bool}
   POST   /api/v1/app/pc/media       {key: play_pause|next|prev|stop}
-  GET    /api/v1/app/bridge/status                   server->PC reach: SSH key, desktop-bridge task, WOL, server
   POST   /api/v1/app/open           {url}            open a Google Earth / Maps / OSM link in his browser (allow-list)
 
 SECURITY: orb_http's CORS is allow_origins=["*"], so ANY web page open in his browser could call
@@ -21,9 +20,8 @@ pass. Inputs are validated and bounded; handlers never raise (structured {ok:fal
 """
 from __future__ import annotations
 
+import asyncio
 import re
-import socket
-import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -61,7 +59,6 @@ map.on("load", () => {
 APP_ORIGINS = {"http://tauri.localhost", "https://tauri.localhost", "tauri://localhost",
                "http://localhost:5173", "http://127.0.0.1:5173"}
 MAP_NAME = re.compile(r"^[a-z0-9_]{1,80}\.jpg$")
-NOWIN = 0x08000000
 _RATE: dict[str, list[float]] = {}
 
 
@@ -102,68 +99,6 @@ def _call(name: str, params: dict[str, Any], g: dict[str, Any]) -> dict[str, Any
         return _tool(name)(params, g)
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error": repr(e)[:240]}
-
-
-_SSH_PROBE_TTL_S = 60.0
-_ssh_probe_cache: dict[str, Any] = {"ts": 0.0, "ok": False}
-
-
-def _server_ssh_reachable() -> bool:
-    """Is the server's sshd answering? Cached for 60 s, and polite on the wire.
-
-    2026-10-07: the app's Server tab polled this every ~5 s with a bare TCP
-    connect-and-close. Each one made sshd on iris-home log
-    `error: kex_exchange_identification: Connection closed by remote host`,
-    about 700 error lines between 17:26 and 18:58, which showed up as scary
-    red text in Proxmox. Now we read sshd's banner and send our own
-    identification line before closing (sshd treats that as an ordinary
-    pre-auth disconnect, not a protocol error), and we probe at most once a minute."""
-    now = time.time()
-    if now - float(_ssh_probe_cache["ts"]) < _SSH_PROBE_TTL_S:
-        return bool(_ssh_probe_cache["ok"])
-    ok = False
-    try:
-        from brain.private_config import get as priv
-        host = priv("iris_home_tailnet") or priv("iris_home_host")
-        with socket.create_connection((host, 22), timeout=1.5) as s:
-            s.settimeout(1.5)
-            banner = s.recv(256)
-            ok = banner.startswith(b"SSH-")
-            if ok:
-                s.sendall(b"SSH-2.0-iris-reachability-probe\r\n")
-    except Exception:
-        ok = False
-    _ssh_probe_cache.update(ts=now, ok=ok)
-    return ok
-
-
-def bridge_status(root: Path) -> dict[str, Any]:
-    out: dict[str, Any] = {"ok": True}
-    try:
-        cp = subprocess.run(["schtasks", "/query", "/tn", "Iris-Desktop-Bridge", "/fo", "list"],
-                            capture_output=True, text=True, timeout=10, creationflags=NOWIN)
-        m = re.search(r"Status:\s*(\S+)", cp.stdout)
-        out["desktop_bridge_task"] = m.group(1) if cp.returncode == 0 and m else "missing"
-    except Exception as e:  # noqa: BLE001
-        out["desktop_bridge_task"] = f"error {e!r}"[:80]
-    try:
-        keys = Path(r"C:\ProgramData\ssh\administrators_authorized_keys").read_text(encoding="ascii", errors="ignore")
-        out["server_key_authorized"] = "iris-home-to-tower" in keys
-    except Exception:
-        out["server_key_authorized"] = None
-    out["server_reachable"] = _server_ssh_reachable()
-    try:
-        ps = ("$a=Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | Select-Object -First 1;"
-              "(Get-NetAdapterPowerManagement -Name $a.Name).WakeOnMagicPacket")
-        cp = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
-                            text=True, timeout=15, creationflags=NOWIN)
-        out["wol_nic"] = cp.stdout.strip() or "unknown"
-        out["wol_tested_from_off"] = False  # honest: needs a real off-state test with Zeke home
-    except Exception:
-        out["wol_nic"] = "unknown"
-    reqs = list((root / "state" / "desktop_bridge").glob("req_*.json"))
-    out["bridge_queue"] = len(reqs)
-    return out
 
 
 def install(app: Any, g: dict[str, Any], root: Path, existing: set) -> list[str]:
@@ -223,13 +158,7 @@ def install(app: Any, g: dict[str, Any], root: Path, existing: set) -> list[str]
         return _call("reminder", {"action": "cancel", "id": rid}, g)
 
     def pc_audio() -> dict[str, Any]:
-        h = _tool("pc")
-        try:
-            return {"ok": True, "master": h({"action": "volume_get"}, g),
-                    "sessions": h({"action": "sessions"}, g).get("sessions", []),
-                    "now_playing": h({"action": "now_playing"}, g).get("now_playing")}
-        except Exception as e:  # noqa: BLE001
-            return {"ok": False, "error": repr(e)[:200]}
+        return _call("pc", {"action": "overview"}, g)
 
     async def pc_volume(request: Request):
         if not origin_ok(request.headers.get("origin")):
@@ -244,11 +173,11 @@ def install(app: Any, g: dict[str, Any], root: Path, existing: set) -> list[str]
                 p["percent"] = max(0, min(100, float(b["percent"])))
             if b.get("mute") is not None:
                 p["mute"] = bool(b["mute"])
-            return _call("pc", p, g)
+            return await asyncio.to_thread(_call, "pc", p, g)
         if b.get("percent") is not None:
-            return _call("pc", {"action": "volume_set", "percent": max(0, min(100, float(b["percent"])))}, g)
+            return await asyncio.to_thread(_call, "pc", {"action": "volume_set", "percent": max(0, min(100, float(b["percent"])))}, g)
         if b.get("mute") is not None:
-            return _call("pc", {"action": "mute" if b["mute"] else "unmute"}, g)
+            return await asyncio.to_thread(_call, "pc", {"action": "mute" if b["mute"] else "unmute"}, g)
         return JSONResponse({"ok": False, "error": "give percent, mute, or app"}, status_code=400)
 
     async def pc_media(request: Request):
@@ -260,10 +189,7 @@ def install(app: Any, g: dict[str, Any], root: Path, existing: set) -> list[str]
             key = ""
         if key not in ("play_pause", "next", "prev", "stop"):
             return JSONResponse({"ok": False, "error": "key must be play_pause|next|prev|stop"}, status_code=400)
-        return _call("pc", {"action": "media", "key": key}, g)
-
-    def bridge() -> dict[str, Any]:
-        return bridge_status(root)
+        return await asyncio.to_thread(_call, "pc", {"action": "media", "key": key}, g)
 
     def map3d(lat: float, lon: float, zoom: float = 16, pitch: float = 60, bearing: float = -20,
               mode: str = "buildings"):
@@ -294,9 +220,8 @@ def install(app: Any, g: dict[str, Any], root: Path, existing: set) -> list[str]
         if not ok_host or len(url) > 400:
             return JSONResponse({"ok": False, "error": "only Google Earth / Google Maps / OpenStreetMap links"},
                                 status_code=400)
-        import os
-        os.startfile(url)
-        return {"ok": True, "opened": url}
+        from brain.tower_bridge import tower_bridge
+        return await asyncio.to_thread(tower_bridge, "open", {"target": url})
 
     routes = [
         ("/api/v1/app/weather", weather, ["GET"]),
@@ -308,7 +233,6 @@ def install(app: Any, g: dict[str, Any], root: Path, existing: set) -> list[str]
         ("/api/v1/app/pc/audio", pc_audio, ["GET"]),
         ("/api/v1/app/pc/volume", pc_volume, ["POST"]),
         ("/api/v1/app/pc/media", pc_media, ["POST"]),
-        ("/api/v1/app/bridge/status", bridge, ["GET"]),
         ("/api/v1/app/open", open_link, ["POST"]),
         ("/api/v1/app/map3d", map3d, ["GET"]),
     ]

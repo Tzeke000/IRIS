@@ -59,7 +59,9 @@ MAX_DMS_PER_RUN = 3      # each DM can take up to its timeout; the rest go out n
 # 10-09 away-readiness (Zeke on vacation 10-11..~10-21): every iris unit that can fail, incl. the nightly
 # backup (a oneshot that ends "failed" when the copy to the tower fails) and the Vector stack.
 UNITS = ("iris-mouth", "iris-ears", "iris-postoffice", "iris-postoffice-monitor", "iris-presence",
-         "iris-wirepod", "iris-vector-brain", "iris-vector-nerves", "iris-backup")
+         "iris-wirepod", "iris-vector-brain", "iris-vector-nerves", "iris-backup",
+         "iris-stream-asr", "iris-diag", "iris-integrity", "iris-aging-probe", "iris-quiet-hours", "iris-reminders",
+         "iris-nudge@selfcheck", "iris-nudge@brief", "iris-nudge@spotify")   # last two lines: 12-22 code review
 # Append-only logs that grow forever: keep the newest KEEP bytes once a file passes CAP bytes.
 HEALTH_OUT = ROOT / "state" / "health" / "now.json"
 INCIDENT_FLAG = ROOT / "state" / "incidents" / "capture_on_red"

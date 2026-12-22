@@ -1,0 +1,8 @@
+[Unit]
+Description=Iris reminders: DM Zeke whatever is due (state/reminders.json)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/IRIS
+ExecStart=%h/venvs/iris-v100/bin/python %h/IRIS/scripts/fire_reminder.py
+TimeoutStartSec=120

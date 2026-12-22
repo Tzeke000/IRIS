@@ -1,0 +1,10 @@
+[Unit]
+Description=Iris reminders: look for due ones every 30 s
+
+[Timer]
+OnBootSec=60
+OnUnitInactiveSec=30
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target

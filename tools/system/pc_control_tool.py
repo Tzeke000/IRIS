@@ -24,7 +24,8 @@ from typing import Any
 
 from tools.tool_registry import register_tool
 
-user32 = ctypes.windll.user32
+ON_TOWER = os.name == "nt"          # on the server this tool forwards itself to the tower's desktop session
+user32 = ctypes.windll.user32 if ON_TOWER else None
 VK = {"play_pause": 0xB3, "next": 0xB0, "prev": 0xB1, "stop": 0xB2,
       "vol_up": 0xAF, "vol_down": 0xAE, "vol_mute": 0xAD}
 
@@ -85,8 +86,14 @@ def _find(title: str) -> dict | None:
 
 
 def _tool_pc(params: dict[str, Any], g: dict[str, Any]) -> dict[str, Any]:
+    if not ON_TOWER:
+        from brain.tower_bridge import tower_bridge
+        return tower_bridge("pc", params)
     a = str(params.get("action") or "").lower()
     try:
+        if a == "overview":                              # the app's PC tab in one trip
+            return {"ok": True, "master": _vol_state(), "now_playing": _now_playing(),
+                    "sessions": _tool_pc({"action": "sessions"}, g).get("sessions", [])}
         if a == "volume_get":
             return {"ok": True, **_vol_state()}
         if a == "volume_set":
@@ -166,7 +173,7 @@ def _tool_pc(params: dict[str, Any], g: dict[str, Any]) -> dict[str, Any]:
             os.startfile(target)
             return {"ok": True, "launched": target}
         return {"ok": False, "error": "unknown action", "actions": [
-            "volume_get", "volume_set", "mute", "unmute", "sessions", "app_volume", "media",
+            "overview", "volume_get", "volume_set", "mute", "unmute", "sessions", "app_volume", "media",
             "now_playing", "windows", "window", "launch"]}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error": repr(e)[:240], "action": a}

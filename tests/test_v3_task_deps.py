@@ -236,7 +236,7 @@ def test_worker_dep_failed_exit_and_reason(worker, capsys):
     out = json.loads(capsys.readouterr().out)
     assert rc == worker.EX_DEPFAILED and out["deps"] == "blocked"
     assert "cancelled" in out["why"][0] and worker._launched == []
-    assert st.get_task(out["task_id"])["status"] == "failed"
+    assert st.get_task(out["task_id"])["status"] == "cancelled"      # it never ran (default --after = parent finished)
 
 
 def test_worker_wait_deps_resolves_while_waiting(worker, capsys, monkeypatch):
@@ -284,7 +284,7 @@ def test_scheduler_killed_mid_wait_resumes(tmp_path):
            "HOME": str(tmp_path)}
     s = iris_events.EventStore(db)
     a = s.create_task("parent")
-    cmd = [sys.executable, str(WORKER), "run", "--kind", "t", "--name", "kid", "--after", a.id,
+    cmd = [sys.executable, str(WORKER), "run", "--kind", "t", "--name", "kid", "--after", a.id, "--after-verified",
            "--key", "kid:1", "--wait-deps", "60", "--", "true"]
     p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     import time as _t

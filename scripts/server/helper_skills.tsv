@@ -83,3 +83,6 @@ disney-squash-stretch-mastery	squash|stretch|bounc(e|y|ing)|impact deform	@ANIM	
 disney-staging-mastery	staging|composition|camera framing|shot (list|composition)|framing|blocking out the shot	-	one clear idea per moment: composition + framing
 disney-straight-ahead-pose-mastery	pose[- ]to[- ]pose|straight[- ]ahead|key poses|blocking pass	@ANIM	pose-to-pose vs straight-ahead workflow
 disney-timing-principle-mastery	timing|pacing|rhythm|how long (the|each) (move|motion|beat)	@ANIM	durations and pacing that carry weight and emotion
+lumen-bike-import	motorcycle|\bmotorbike|\bbikes?\b|\bvehicle import	-	importing a rideable bike into LUMEN: scale, pivots, collisions, rider pose
+lumen-live-playtest	live (play)?test|playtest|play session|someone is in vr	-	running or reading a live LUMEN play session
+sound-effects	sound effects?|\bsfx\b|\bfoley\b|free sounds?	-	designing and rendering original sound effects

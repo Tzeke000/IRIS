@@ -26,7 +26,6 @@ SKILLS_DIR = os.environ.get("HELPER_SKILLS_DIR") or next(
     (d for d in (os.path.join(ROOT, ".claude", "skills"), os.path.expanduser("~/IRIS/.claude/skills"))
      if os.path.isdir(d)), os.path.join(ROOT, ".claude", "skills"))
 MAX_CORE = 8           # mandatory loads; further matches are listed as optional (each load costs context)
-DEFAULT = [("helper-fleet-ops", "default for every helper: you share this box (lanes, tower, memory) with other helpers")]
 CTX = {
     "@LUMEN": r"\bLUMEN\b|vr_iris|vr\.sh|\bvr\b|temple|godot|headset|openxr|\bxr\b",
     "@BLENDER": r"blender|\bbpy\b|\.blend\b|\beevee\b|\bcycles\b|render\.sh|lyric_scenes|music scene|song scene",
@@ -92,9 +91,6 @@ def select(text, cwd="", extra=(), rows=None):
         if pat.search(hay) and (ctx_re is None or ctx_re.search(hay)):
             for s in skills:
                 add(s, w)
-    if not picked:
-        for s, w in DEFAULT:
-            add(s, w)
     return [(s, why[s], "core" if i < MAX_CORE else "optional") for i, s in enumerate(picked)]
 
 
@@ -178,7 +174,7 @@ def summary_line(r):
 
 def coverage(rows=None):
     rows = load_map() if rows is None else rows
-    mapped = {s for skills, *_ in rows for s in skills} | {s for s, _ in DEFAULT}
+    mapped = {s for skills, *_ in rows for s in skills}
     names = skill_names()
     unmapped = sorted(set(names) - mapped)
     unknown = sorted(mapped - set(names))

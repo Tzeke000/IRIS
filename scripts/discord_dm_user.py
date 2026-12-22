@@ -1,7 +1,7 @@
 """scripts/discord_dm_user.py
 
 Send a Discord DM to a user via the configured channel bot, using the bot
-token from %USERPROFILE%/.claude/channels/discord/.env.
+token from ~/.claude/channels/discord/.env.
 
 Usage:
     py -3.11 scripts/discord_dm_user.py <user_id> "<message>"
@@ -21,7 +21,7 @@ import requests
 
 
 def load_token() -> str:
-    env_path = Path(os.environ["USERPROFILE"]) / ".claude/channels/discord/.env"
+    env_path = Path.home() / ".claude/channels/discord/.env"
     for line in env_path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line.startswith("DISCORD_BOT_TOKEN="):

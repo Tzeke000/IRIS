@@ -611,7 +611,7 @@ def probe_perception(ctx: dict) -> dict:
 
 
 def probe_storage(ctx: dict) -> dict:
-    mounts = tuple(ctx.get("disk_mounts") or ("/", "/data"))   # override = staging/fault injection only
+    mounts = tuple(ctx.get("disk_mounts") or ("/", "/data", "/data2"))   # override = staging/fault injection only
     probe = f"disk used % for {' and '.join(mounts)} (warn 85, red 95)"
     det, worst, errs = {}, "ok", []
     for mnt in mounts:

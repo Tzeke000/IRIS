@@ -257,7 +257,7 @@ if __name__ == "__main__":
     if mode == "install":
         sys.exit(install())
     if mode == "submit" and len(sys.argv) >= 3:
-        a = json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
+        a = json.loads(sys.stdin.read() if sys.argv[3] == "-" else sys.argv[3]) if len(sys.argv) > 3 else {}
         print(json.dumps(submit(sys.argv[2], a)))
         sys.exit(0)
     print(__doc__)

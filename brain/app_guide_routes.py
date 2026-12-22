@@ -342,7 +342,8 @@ def install(app: Any, g: dict[str, Any], root: Path, existing: set) -> list[str]
                              ("POST", "/api/v1/app/guide/hush", guide_hush),
                              ("POST", "/api/v1/app/guide/head", guide_head),
                              ("GET", "/api/v1/app/guide/media/{name}", guide_media),
-                             ("GET", "/api/v1/app/guide/taskbar_icon", guide_taskbar_icon),
+                             ("POST", "/api/v1/app/guide/taskbar_icon"  # takes a screenshot: POST = refused for foreign origins
+                              , guide_taskbar_icon),
                              ("GET", "/api/v1/app/guide/map3d", guide_map3d)):
         if f"{method} {path}" in existing:
             continue
