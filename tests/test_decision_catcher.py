@@ -46,7 +46,7 @@ def setup(tmp_path, turns, docket=DOCKET):
 
 
 TURNS = [
-    turn(1, "assistant", "Quick one: what colour should the lighthouse beacon lamp be?"),
+    turn(1, "assistant", "Quick one for the city: what colour should the lighthouse beacon lamp be?"),
     turn(2, "user", "Yeah, make it a warm amber, not white."),
     turn(3, "user", "lol"),
     turn(4, "assistant", "Done. Anything else?"),
@@ -114,7 +114,7 @@ def test_dry_touches_nothing(tmp_path, capsys):
 
 
 def test_question_window_and_numbered(tmp_path):
-    turns = [turn(1, "assistant", "Two questions: 1) beacon? 2) boats?"),
+    turns = [turn(1, "assistant", "Two LUMEN questions for the harbour: 1) beacon? 2) boats?"),
              turn(2, "user", "1. amber\n2) three boats", dt=60.0),
              turn(400, "user", "ok", dt=60.0)]          # 6.6 h later, no new question: chit-chat
     _, dk, _, args = setup(tmp_path, turns)
@@ -129,3 +129,27 @@ def test_voice_needs_more_evidence(tmp_path):
     s_voice = dc.score_turn(turns[0], None, [])[0]
     s_disc = dc.score_turn(turns[1], None, [])[0]
     assert s_voice == s_disc - 1
+
+
+def test_off_topic_and_replayed_turns_are_not_candidates(tmp_path):
+    turns = [turn(1, "assistant", "Want the laptop on Zorin or Windows first?"),
+             turn(2, "user", "Yeah go for it, I want Zorin, make it the default"),
+             turn(3, "assistant", "Which gun goes in the city armory?"),
+             turn(4, "user", dc.REPLAY_PREFIX + ": discord:1 ...] yes go for it, I want the pistol"),
+             turn(5, "user", "yes, make it the big one, not the small one")]
+    _, dk, _, args = setup(tmp_path, turns)
+    dc.main(args)
+    out = dk.read_text()
+    assert "tid:t005" in out and "tid:t002" not in out and "tid:t004" not in out
+
+
+def test_old_lines_move_to_the_archive_and_stay_known(tmp_path):
+    old = '- [ ] 2026-01-02 10:00 (discord) Zeke: "yes, make the city gun amber" - `tid:t005`\n'
+    fresh = old.replace("2026-01-02", "2999-01-02").replace("t005", "x9")
+    hand = '- [ ] [DK-1] [Zeke 2026-01-02 10:00 answers] hand-written, no tid\n'
+    _, dk, cur, args = setup(tmp_path, [turn(5, "user", "yes, make the city gun amber, I want it")],
+                             DOCKET + "\n" + dc.INBOX_HEADING + "\n" + old + fresh + hand)
+    dc.main(args)
+    out = dk.read_text()
+    assert "tid:t005" not in out and fresh in out and hand in out
+    assert (tmp_path / "docket_inbox_archive.md").read_text() == old

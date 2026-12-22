@@ -17,8 +17,12 @@ Heuristics (score; a candidate needs >= --min-score, voice +1 because voice tran
       "Needs Zeke"/"Needs-Zeke"/"Open"); the best item is named in the candidate line
   +1  numbered answers (+2 right after a question)
   -4  pure acknowledgement / laughter ("thanks", "lol", "good night"); -2 a bare word with no question before it
+Topic gate (12-22): Zeke talks to Iris about everything, so a candidate must also be ABOUT LUMEN: a game word in his
+turn, or >= 2 different ones in the Iris turn he is replying to. Turns replayed after a restart are skipped.
+Measured on 117 hand-confirmed decisions: 113 kept; 112 of 308 never-confirmed lines dropped.
+Old lines (> 14 days) move to lumen_docket_inbox_archive.md beside the docket, never deleted.
 Idempotent: a cursor (last processed ts) lives in state/decision_catcher.cursor.json, AND every candidate line
-carries its transcript id (`tid:<id>`), so ids already in the docket are never added twice.
+carries its transcript id (`tid:<id>`), so ids already in the docket or its archive are never added twice.
 
 usage:
   decision_catcher.py [--dry] [--since-hours 48] [--min-score 4] [--transcript P] [--docket P] [--cursor P]
@@ -43,6 +47,8 @@ DEF_DOCKET = ROOT / "profiles" / "vr_temple" / "lumen_docket.md"
 DEF_CURSOR = ROOT / "state" / "decision_catcher.cursor.json"
 INBOX_HEADING = "## Decisions inbox (auto, unconfirmed)"
 QUESTION_WINDOW_S = 6 * 3600
+ARCHIVE_DAYS = 14
+REPLAY_PREFIX = "[I already answered this before the restart"
 
 ANSWER_OPENERS = re.compile(
     r"^\s*(yes|yeah|yea|yep|yup|no|nope|nah|sure|ok(ay)?|go for it|do it|sounds good|perfect|correct|exactly|"
@@ -61,6 +67,16 @@ NUMBERED_RE = re.compile(r"(^|\n)\s*(\d{1,2}[.)]\s|for (number )?\d{1,2}\b)", re
 ACK_ONLY_RE = re.compile(      # a bare ok/yes/no is NOT here: right after a question it IS an answer
     r"^\s*(thanks?( you)?|thx|ty|lol|lmao|haha+|nice|cool|good (night|morning)|gn|bye|mm+|hm+|wow|oh)"
     r"[\s.!?,😂🙂👍💛❤️]*$", re.I)
+LUMEN_RE = re.compile(
+    r"\b("
+    r"lumen|temple|vr|npcs?|docket|deploy\w*|hotfix\w*|hf\d+\w*|(8|9|10)[a-h]|city|district|spleef|bending|"
+    r"powers?|guns?|pistol|rifle|scope|magazine|mags?|grenade\w*|sword|axe|mace|bow|arrows?|quiver|armory|"
+    r"workbench|hub|launcher|avatars?|ragdoll\w*|helmets?|holograms?|skywalks?|interstate|avenues?|"
+    r"towers? core|tall core|skyscrapers?|buildings?|kowloon|spawn\w*|teleport\w*|grab\w*|climb\w*|bonelab|"
+    r"headset|steamvr|playtest|sonic|webs?|web-?swing\w*|hoverboard|skate\w*|bikes?|cars?|traffic|joystick|"
+    r"arm-?swing|fire ?balls?|lightning|ferry|minigames?|harbou?r|lighthouse|earth|telekinesis|galaxy|"
+    r"black hole|holster\w*"
+    r")\b", re.I)
 STOP = set("""the a an and or but if then so to of in on at for with from by as is are was were be been being it its this
 that these those there here i you he she they we me my your our their his her them us do does did done have has had
 not no yes yeah just also very really more most some any all each every can could would should will shall may might
@@ -73,6 +89,10 @@ lumen build built test tests branch merged merge"""  # docket-ubiquitous words m
 
 def words(text: str) -> set:
     return {w for w in re.findall(r"[a-z][a-z0-9'-]{3,}", text.lower()) if w not in STOP}
+
+
+def about_lumen(text: str, prev_iris_text: str) -> bool:
+    return bool(LUMEN_RE.search(text)) or len({m.group().lower() for m in LUMEN_RE.finditer(prev_iris_text)}) >= 2
 
 
 def open_items(docket_text: str) -> list:
@@ -178,7 +198,12 @@ def find_candidates(turns: list, items: list, since_ts: float, min_score: int, k
         max_ts = max(max_ts, ts)
         if t.get("source") not in (None, "zeke") or str(t.get("id")) in known_ids:
             continue
-        score, reasons, asked, item = score_turn(t, last_iris.get(mod), items)
+        prev = last_iris.get(mod)
+        recent = prev is not None and ts - float(prev.get("ts") or 0) <= QUESTION_WINDOW_S
+        if t["content"].startswith(REPLAY_PREFIX) or \
+                not about_lumen(t["content"], prev["content"] if recent else ""):
+            continue
+        score, reasons, asked, item = score_turn(t, prev, items)
         if score >= min_score:
             cands.append((t, asked, item, reasons, score))
     return cands, max_ts
@@ -200,6 +225,15 @@ def insert_into_docket(docket_text: str, lines: list) -> str:
     section = src[:end].rstrip("\n") + "\n"
     rest = src[end:]
     return section + block + ("\n" + rest if rest else "")
+
+
+def split_old(docket_text: str, before_iso: str):
+    """(docket without catcher lines dated before before_iso, those lines). Only lines carrying a tid move."""
+    keep, old = [], []
+    for ln in docket_text.splitlines(keepends=True):
+        m = re.match(r"- \[[ x]\] .*?(\d{4}-\d\d-\d\d) \d\d:\d\d \(\w+\) Zeke: .*`tid:", ln)
+        (old if m and m.group(1) < before_iso else keep).append(ln)
+    return "".join(keep), old
 
 
 def atomic_write(path: Path, text: str):
@@ -232,7 +266,9 @@ def main(argv=None) -> int:
             cur = {}
     since = float(cur.get("last_ts") or (time.time() - a.since_hours * 3600))
     docket = a.docket.read_text(encoding="utf-8") if a.docket.exists() else ""
-    known = set(re.findall(r"tid:([A-Za-z0-9_-]+)", docket))
+    archive = a.docket.with_name(a.docket.stem + "_inbox_archive.md")
+    archived = archive.read_text(encoding="utf-8") if archive.exists() else ""
+    known = set(re.findall(r"tid:([A-Za-z0-9_-]+)", docket + archived))
     items = open_items(docket)
     turns = read_turns(a.transcript)
     cands, max_ts = find_candidates(turns, items, since, a.min_score, known)
@@ -243,8 +279,13 @@ def main(argv=None) -> int:
         print(f"  score={s} {ln}")
     if a.dry:
         return 0
-    if lines:
-        atomic_write(a.docket, insert_into_docket(docket, lines))
+    slim, old = split_old(docket, time.strftime("%Y-%m-%d", time.localtime(time.time() - ARCHIVE_DAYS * 86400)))
+    if old:                                  # archive first: a crash in between duplicates, never loses
+        archive.touch(exist_ok=True)
+        atomic_write(archive, archived + "".join(old))
+        print(f"  {len(old)} old line(s) moved to {archive.name}")
+    if lines or old:
+        atomic_write(a.docket, insert_into_docket(slim, lines) if lines else slim)
     a.cursor.parent.mkdir(parents=True, exist_ok=True)
     a.cursor.touch(exist_ok=True)
     atomic_write(a.cursor, json.dumps({"last_ts": max_ts, "updated": time.time(), "added": len(lines)}) + "\n")
