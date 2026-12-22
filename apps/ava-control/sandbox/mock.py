@@ -1,5 +1,6 @@
 """Fake Iris backend + the built app (see run.sh). argv: DIST PORT. GET /_ctl?key=val flips a fault, GET /_log = what the app did.
-Faults: chat=ok|fail|timeout  hang=1 (accept, never answer)  down=1 (503)  cam=on|cut  badboard=1 (a reply with fields missing)"""
+Faults: chat=ok|fail|timeout  hang=1 (accept, never answer)  down=1 (503)  cam=on|cut  badboard=1 (a reply with fields missing)
+sounds=on|off|none (none = a runtime from before the switch)  muted=1"""
 import asyncio, base64, sys, time
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket
@@ -7,7 +8,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 app = FastAPI()
-C = {"chat": "ok", "cam": "on"}
+C = {"chat": "ok", "cam": "on", "sounds": "none"}
 CHAT, OPENS, REFUSED = [], [0], [0]
 GIF = base64.b64decode("R0lGODdhAQABAIAAAP///////ywAAAAAAQABAAACAkQBADs=")   # any image will do
 
@@ -66,6 +67,26 @@ async def chat(req: Request):
     if C["chat"] == "timeout":     # orb_http's answer when a turn takes longer than its 60 s long-poll
         return {"ok": False, "request_id": "r1", "error": "timeout — Iris did not answer within 60s"}
     return {"ok": True, "reply": "hi"}
+
+
+@app.get("/api/v1/voice_input")
+async def voice_input():
+    return {"ok": True, "muted": C.get("muted") == "1"}
+
+
+@app.api_route("/api/v1/hear_sounds", methods=["GET", "POST"])
+async def hear_sounds(req: Request):
+    if C["sounds"] == "none":
+        return JSONResponse({}, 404)
+    if req.method == "POST":
+        C["sounds"] = "on" if (await req.json())["on"] else "off"
+    return {"ok": True, "on": C["sounds"] == "on", "sounds": []}
+
+
+@app.post("/api/v1/voice_input/toggle")
+async def voice_toggle(req: Request):
+    C["muted"] = "1" if (await req.json())["muted"] else "0"
+    return await voice_input()
 
 
 @app.get("/api/v1/camera/mjpeg")

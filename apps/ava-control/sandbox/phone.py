@@ -65,6 +65,7 @@ FEEDS = {
     "console": {"text": CONSOLE},
     "brain": GRAPH, "active": {"active_nodes": GRAPH["nodes"][:5]},
     "tools": {"tools": [{"name": f"tool_{i}", "description": ""} for i in range(90)]},
+    "sounds": {"ok": True, "on": False, "sounds": [[NOW - 93000, "Rain"], [NOW - 5400, "Microwave oven"], [NOW - 1500, "Dog"], [NOW - 1450, "Dog"], [NOW - 240, "Knock"]]},
     "debug": "=== Iris debug export @ 14:02:11 ===\n\n[engines]\n  stt: ready\n  insightface: ready\n\n[perception]\n  face_count: 0\n\n[mood]\n  current_mood: calm\n",
 }
 LIVE = {"state": "listening", "amp": 0, "mic": True, "camera": False, "looking": False, "paired": True, "micAllowed": True, "problem": None, "note": None, "seq": 1}
@@ -82,7 +83,7 @@ FAKE = """([live, feeds]) => {
   const SENT = {};           // like TalkService: only what changed since the last look
   const feeds_ = (after) => { const out = {}; for (const k in F) { const j = JSON.stringify(F[k]) ?? 'null'; if (after < 0 || SENT[k] !== j) { SENT[k] = j; out[k] = F[k]; } } return JSON.stringify(out); };
   const call = (n) => (...a) => { CALLS.push([n, ...a]); };
-  window.IrisPhone = { poll: () => JSON.stringify(L), feeds: feeds_, watch: call('watch'), toggleMic: call('mic'), camera: call('camera'),
+  window.IrisPhone = { poll: () => JSON.stringify(L), feeds: feeds_, watch: call('watch'), toggleMic: call('mic'), camera: call('camera'), hearSounds: call('sounds'),
     chat: (t) => { CALLS.push(['chat', t]); return L.state !== 'offline'; }, pair: (c) => { CALLS.push(['pair', c]); return c.includes(':'); } };
 }"""
 TABS = ["Talk", "Status", "Console", "Brain", "Debug"]
@@ -227,8 +228,11 @@ def s_bigfont(pg):
     """Android's font size at its largest reaches a WebView as text zoom."""
     pg.add_style_tag(content="html { -webkit-text-size-adjust: 130% !important; text-size-adjust: 130% !important }")
     pg.set_viewport_size({"width": 360, "height": 700})
-    pg.wait_for_timeout(300)
-    return reachable(pg)
+    pg.evaluate("L.mic = false; L.state = 'muted'; F.sounds = {...F.sounds, on: true}")       # the longest labels
+    pg.wait_for_timeout(1400)
+    cut = pg.evaluate("[...document.querySelectorAll('.ph-dock button')].filter((b) => b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight).map((b) => b.innerText)")
+    ok, bad = reachable(pg)
+    return ok and not cut, (cut, bad)
 
 
 def s_tags(pg):
@@ -248,9 +252,46 @@ def s_watch(pg):
     return all((f in got[t].split(",")) == (t == u) for t in TABS for u, f in own.items()), got
 
 
+def s_sounds(pg):
+    """Hear sounds: the button says what is true. Never 'on' while muted, no button at all without the route."""
+    b = pg.get_by_role("switch", name="Hear sounds")
+    got = [b.inner_text()]
+    b.click()
+    asked, waiting = pg.evaluate("CALLS.filter((c) => c[0] === 'sounds')"), b.is_disabled()
+    for change, says in (("F.sounds = {...F.sounds, on: true}", "sounds\non"), ("L.mic = false; L.state = 'muted'", "on, muted")):
+        pg.evaluate(change)
+        pg.wait_for_function("(s) => document.querySelector('[aria-label=\"Hear sounds\"]').innerText.endsWith(s)", arg=says)
+        got.append(b.inner_text())
+    pg.evaluate("L.mic = true; L.state = 'listening'")
+    fits, bad = reachable(pg)
+    tab(pg, "Status")
+    rows = pg.locator(".ph-sounds li").all_inner_texts()
+    pg.evaluate("F.failing = ['sounds']")
+    b.wait_for(state="detached")
+    gone = b.count() + pg.get_by_text("Sounds I heard").count() + pg.locator(".ph-problem").count() == 0
+    return (got == ["Hear sounds\noff", "Hear sounds\non", "Hear sounds\non, muted"] and asked == [["sounds", True]] and waiting and fits and gone
+            and len(rows) == 5 and rows[0].startswith("Knock")), (got, asked, waiting, bad, rows, gone)
+
+
+def s_nosounds(pg):
+    """An older gateway never sends the feed: everything else works as before."""
+    pg.evaluate("delete F.sounds")
+    pg.reload()
+    pg.wait_for_timeout(300)
+    pg.add_init_script("delete F.sounds")
+    pg.reload()
+    pg.wait_for_timeout(800)
+    ok, bad = reachable(pg)
+    return ok and pg.get_by_role("switch", name="Hear sounds").count() == 0, bad
+
+
+ON = {**FEEDS["sounds"], "on": True}
 SHOTS = {"talk": {}, "talk_speaking": {"state": "speaking", "amp": .6}, "talk_muted": {"state": "muted", "mic": False},
          "talk_offline": {"state": "offline", "mic": False}, "talk_camera": {"state": "thinking", "camera": True, "looking": True},
-         "pair": {"paired": False, "state": "offline", "mic": False}, "status": {}, "status_bottom": {}, "console": {}, "brain": {}, "debug": {}}
+         "pair": {"paired": False, "state": "offline", "mic": False}, "status": {}, "status_bottom": {}, "console": {}, "brain": {}, "debug": {},
+         "talk_sounds_on": {"F": {"sounds": ON}}, "talk_sounds_muted": {"state": "muted", "mic": False, "F": {"sounds": ON}},
+         "talk_noroute": {"F": {"sounds": None, "failing": ["sounds"]}}, "status_sounds_on": {"F": {"sounds": ON}},
+         "status_sounds_muted": {"state": "muted", "mic": False, "F": {"sounds": ON}}, "status_sounds_off": {}, "status_noroute": {"F": {"sounds": None, "failing": ["sounds"]}}}
 
 
 def shoot(pg, name, out):
@@ -260,6 +301,9 @@ def shoot(pg, name, out):
     pg.wait_for_timeout(9000 if t in ("Brain", "Talk") else 1500)      # software WebGL is slow to start
     if name == "status_bottom":
         pg.locator(".ph-main").evaluate("(e) => e.scrollTo(0, e.scrollHeight)")
+        pg.wait_for_timeout(300)
+    if name.startswith("status_sounds"):
+        pg.get_by_text("Sounds I heard").evaluate("(e) => e.scrollIntoView()")
         pg.wait_for_timeout(300)
     pg.screenshot(path=str(out / f"{name}.png"))
     return True, ""
@@ -294,7 +338,7 @@ def main():
         pg.set_default_timeout(15000)      # a busy server is slow, not broken
         pg.on("pageerror", lambda e: print("  page error:", e, flush=True))
         live = {**LIVE, **(SHOTS[name] if a.shots else {})}
-        pg.add_init_script(f"const HIDE = {str(not a.shots).lower()}; ({FAKE})({json.dumps([live, FEEDS])})")
+        pg.add_init_script(f"const HIDE = {str(not a.shots).lower()}; ({FAKE})({json.dumps([live, {**FEEDS, **live.pop('F', {})}])})")
         pg.goto(f"http://127.0.0.1:{srv.server_port}/phone.html")
         pg.wait_for_timeout(800)
         if a.shots:

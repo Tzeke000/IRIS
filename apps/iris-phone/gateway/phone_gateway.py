@@ -20,6 +20,7 @@ Phone protocol. Text = JSON {"t": ...}; binary = sound, or an uplink JPEG. Sound
 message: mono, 20 ms, 16 kHz up (what the ears use) and 48 kHz down. Times = microseconds, i64le.
   up   {"t":"mic","on":bool} {"t":"camera","on":bool} {"t":"chat","text"} {"t":"cut_ok"} {"t":"no_frame","why"}
        {"t":"watch","what":["snapshot","board"]}    which feeds the open tab shows right now ([] = screen off)
+       {"t":"hear_sounds","on":bool}                the one setting of mine the phone may change (also for the desk mic)
        {"t":"pong","at"}
        b"a" + captured at + sound  |  b"p" + number (u32le) + plays at  |  b"j" + JPEG
   down {"t":"state","v"} {"t":"cut"} {"t":"note","text"} {"t":"frame","facing"} {"t":"feed","name","d"} {"t":"ping","at"}
@@ -77,6 +78,7 @@ FEEDS = {                         # name: (where from, read again after s). A pa
     "snapshot": ("/api/v1/snapshot", 2),
     "history": ("/api/v1/chat/history", 2),
     "board": ("/api/v1/app/status_board", 2),
+    "sounds": ("/api/v1/hear_sounds", 2),
     "brain": ("/api/v1/brain/graph", 60),
     "active": ("/api/v1/brain/active", 3),
     "tools": ("/api/v1/tools", 600),
@@ -265,6 +267,8 @@ class Gateway:
             self.link = {"ts": time.time(), "ms": round((time.monotonic() - m["at"]) * 1000)}
         elif t == "chat":
             self.spawn(self.chat(str(m["text"])))
+        elif t == "hear_sounds":
+            self.spawn(self.hear_sounds(bool(m["on"])))
         elif t == "cut_ok":
             log(f"cut heard by the phone after {(time.monotonic() - self.cut_at) * 1000:.0f} ms")
         elif t == "no_frame" and self.frame and not self.frame.done():
@@ -301,6 +305,16 @@ class Gateway:
             why = type(e).__name__
         if why:
             await self.tell(t="note", text=f"No answer yet ({why})")
+
+    async def hear_sounds(self, on: bool) -> None:
+        try:
+            async with self.http.post(self.cfg["orb"] + FEEDS["sounds"][0], json={"on": on}) as r:
+                ok = r.ok and (await r.json())["ok"]
+        except (ClientError, asyncio.TimeoutError, ValueError, KeyError):
+            ok = False
+        if not ok:
+            await self.tell(t="note", text="I couldn't change Hear sounds")
+        self.watch = [*self.watch]              # read it again now: the phone shows what the server says
 
     async def read(self, name: str):
         src = FEEDS[name][0]

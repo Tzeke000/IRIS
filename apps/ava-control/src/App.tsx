@@ -4,6 +4,8 @@ import { JsonBlock, Kv, Section } from "./components/Ui";
 import BrainPanel, { type BrainEdge, type BrainNode } from "./components/BrainPanel";
 import DebugPanel from "./components/DebugPanel";
 import { chatText } from "./chatText";
+import { EarIcon, EarSlashIcon } from "@phosphor-icons/react";
+import { type HearSounds, soundsHint, soundsState } from "./hearSounds";
 import LiveWords from "./components/LiveWords";
 import { StatusCorner, StatusTopBar, useStatusBoard } from "./components/StatusBoard";
 import ServerPanel from "./components/ServerPanel";
@@ -683,6 +685,17 @@ export default function App() {
     })();
     return () => { active = false; };
   }, [online]);
+
+  // ── Hear sounds: the phone flips the same switch, so keep looking. No route yet = no button.
+  const [sounds, setSounds] = useState<HearSounds | null>(null);
+  useEffect(() => {
+    if (!online) return;
+    const look = () => getJson<HearSounds>("/api/v1/hear_sounds").then(setSounds, () => setSounds(null));
+    void look();
+    const id = window.setInterval(look, 5000);
+    return () => window.clearInterval(id);
+  }, [online]);
+  const toggleSounds = () => postJson<HearSounds>("/api/v1/hear_sounds", { on: !sounds?.on }).then(setSounds, () => setSounds(null));
 
   const toggleInputMute = async () => {
     const want = !inputMuted;
@@ -1787,6 +1800,12 @@ export default function App() {
             aria-label={inputMuted ? "Turn the mic on" : "Mute the mic"}>
             <Ico d={inputMuted ? ICON.micOff : ICON.mic} />
           </button>
+          {sounds && (
+            <button type="button" data-iris="sounds" className={`iris-ib word ${sounds.on && !inputMuted ? "lit" : ""}`} onClick={() => void toggleSounds()}
+              role="switch" aria-checked={sounds.on} aria-label="Hear sounds" title={soundsHint(sounds.on, inputMuted)} disabled={!online}>
+              {sounds.on ? <EarIcon size={18} /> : <EarSlashIcon size={18} />}Hear sounds: {soundsState(sounds.on, inputMuted)}
+            </button>
+          )}
           <button type="button" data-iris="voice" className={`iris-ib ${Boolean(tts?.enabled) ? "" : "off"}`} onClick={() => void toggleTts()}
             disabled={shutdownInProgress}
             title={`My voice is ${Boolean(tts?.enabled) ? "on" : "off"} (${String(tts?.engine ?? "none")})`}

@@ -20,8 +20,8 @@ android {
         applicationId = "iris.phone"
         minSdk = 31          // setCommunicationDevice; her phone is 33
         targetSdk = 34
-        versionCode = 3
-        versionName = "2.1"
+        versionCode = 4
+        versionName = "2.2"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
