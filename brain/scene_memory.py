@@ -660,7 +660,12 @@ class SceneMemory:
 
 
 # ── module-level wiring ────────────────────────────────────────────────────
+PAUSE_FLAG = ROOT / "state" / "scene_memory_paused.json"  # exists = save no room photos; delete it, then start
+
+
 def start(g: dict[str, Any]) -> dict[str, Any]:
+    if PAUSE_FLAG.exists():
+        return {"alive": False, "paused": str(PAUSE_FLAG)}
     sm = g.get("_scene_memory")
     if not isinstance(sm, SceneMemory):
         sm = SceneMemory(g)
