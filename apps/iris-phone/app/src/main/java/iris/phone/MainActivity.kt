@@ -130,7 +130,14 @@ class MainActivity : Activity() {
 
     /** Back belongs to the page first (an inner screen goes to Talk); from Talk it leaves the app. */
     @Deprecated("the callback that replaces it needs Android 13")
-    override fun onBackPressed() = web.evaluateJavascript("window.irisBack?.()") { if (it != "true") super.onBackPressed() }
+    override fun onBackPressed() {
+        val leave = Runnable { super.onBackPressed() }
+        web.postDelayed(leave, 700)             // a page that hangs must not hold him here
+        web.evaluateJavascript("window.irisBack?.()") {
+            web.removeCallbacks(leave)
+            if (it != "true") leave.run()
+        }
+    }
 
     /** onResume follows the permission dialog and starts the service. */
     @SuppressLint("BatteryLife")    // Samsung puts idle apps to sleep; this is the system's own "let it run" question
