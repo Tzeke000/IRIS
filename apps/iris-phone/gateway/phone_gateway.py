@@ -19,11 +19,13 @@ plays, both on its own clock, so the canceller here (voice/iris_aec.py) gets an 
 Phone protocol. Text = JSON {"t": ...}; binary = sound, or an uplink JPEG. Sound is one Opus packet per
 message: mono, 20 ms, 16 kHz up (what the ears use) and 48 kHz down. Times = microseconds, i64le.
   up   {"t":"mic","on":bool} {"t":"camera","on":bool} {"t":"chat","text"} {"t":"cut_ok"} {"t":"no_frame","why"}
-       {"t":"watch","what":["snapshot","board","history"]}    which feeds the screen shows right now ([] = screen off)
+       {"t":"watch","what":["snapshot","board"]}    which feeds the open tab shows right now ([] = screen off)
+       {"t":"pong","at"}
        b"a" + captured at + sound  |  b"p" + number (u32le) + plays at  |  b"j" + JPEG
-  down {"t":"state","v"} {"t":"cut"} {"t":"note","text"} {"t":"frame","facing"} {"t":"feed","name","d"}
+  down {"t":"state","v"} {"t":"cut"} {"t":"note","text"} {"t":"frame","facing"} {"t":"feed","name","d"} {"t":"ping","at"}
        {"t":"echo","mode"} {"t":"pause"} {"t":"resume"}  |  number (u32le) + sound
-The feeds are the desktop app's own read-only routes on orb_http, fetched here; nothing else of it is reachable.
+The feeds (FEEDS below, listed in ../README.md) are all read only; nothing else on this server is reachable. "failing" is
+always sent: the watched feeds that could not be read just now, so that the phone never shows an old one as live.
 
 Private config (outside the repo, chmod 600): ~/.config/iris/phone_gateway.json
   {"bind": "<this server's tailnet address>", "port": 8790, "devices": {"<name>": "<sha256 of its token>"}}
@@ -42,6 +44,7 @@ import io
 import ipaddress
 import json
 import os
+import re
 import secrets
 import select
 import socket
@@ -65,17 +68,45 @@ import iris_aec  # noqa: E402
 CONFIG = Path(os.environ.get("IRIS_PHONE_CONFIG") or Path.home() / ".config/iris/phone_gateway.json")
 DEFAULTS = {
     "port": 8790, "mic_port": 8791, "sink_port": 8792, "local_port": 8793,
-    "orb": "http://127.0.0.1:5876", "aec": "",
+    "orb": "http://127.0.0.1:5876", "diag": "http://127.0.0.1:5880/diag", "console": "iris", "aec": "",
     "status_file": str(REPO / "scratch/voice_status.json"),
     "route_file": str(REPO / "state/phone_route.json"),
 }
 MIC_SR, VOICE_SR = 16000, 48000
-FEEDS = {                         # what the desktop app polls for the same views
-    "snapshot": "/api/v1/snapshot",
-    "board": "/api/v1/app/status_board",
-    "history": "/api/v1/chat/history",
+FEEDS = {                         # name: (where from, read again after s). A path is the route the desktop app polls.
+    "snapshot": ("/api/v1/snapshot", 2),
+    "history": ("/api/v1/chat/history", 2),
+    "board": ("/api/v1/app/status_board", 2),
+    "brain": ("/api/v1/brain/graph", 60),
+    "active": ("/api/v1/brain/active", 3),
+    "tools": ("/api/v1/tools", 600),
+    "debug": ("/api/v1/debug/export", 10),
+    "diag": ("diag", 15),
+    "services": ("services", 10),
+    "console": ("console", 1),
+    "link": ("link", 2),
 }
-FEED_S = 2.0
+UNITS = Path.home() / ".config/systemd/user/default.target.wants"        # what starts at boot = what should be on
+CONSOLE_LINES = 400
+
+# The console may print anything, so hide what looks like a secret, also when it is wrapped onto a second line.
+_WRAP = r"(?:\n[ \t]*[\w\-+/=.]{8,})?"
+SECRETS = re.compile("|".join((
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)",
+    r"\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[a-z]|hf|npm|tskey|AKIA|ASIA|AIza|ya29|eyJ)[\w\-.]{12,}" + _WRAP,
+    r"(?<=://)[^\s/:@]*:[^\s/@]+(?=@)",                                                   # user:password@host
+    r"(?i:(?<=bearer )|(?<=basic ))[\w\-.+/=]{8,}" + _WRAP,
+    r"(?i:(?<=token)|(?<=secret)|(?<=passwd)|(?<=password)|(?<=api_key)|(?<=apikey)|(?<=api-key)|(?<=_key)|(?<=_pass)|(?<=credential))"
+    r"[\"']?\s*[=:]\s*[\"']?(?!\[)[^\s\"',;&)]{4,}" + _WRAP,
+    r"\b(?=[\w\-+=.]*[a-z])(?=[\w\-+=.]*[A-Z])(?=[\w\-+=.]*\d)[\w\-+=.]{24,}" + _WRAP,      # anything long and random
+    r"\b[0-9a-fA-F]{32,}\b",
+)))
+
+
+def hide_secrets(text: str) -> str:
+    return SECRETS.sub("[hidden]", text)
+
+
 LEAD_S = 0.25          # audio sent ahead of real time: covers wifi jitter, stays small for a cut
 REF_EARLY_MS = 60      # the canceller must see my voice a little before its echo (late = no cancelling at all)
 SOUND_LINGER_S = 120   # muting mid-answer must not throw the rest of the answer onto the tower
@@ -105,6 +136,15 @@ def add_device(path: Path, name: str) -> str:
     return f"{cfg['bind']}:{cfg.get('port', DEFAULTS['port'])}/{token}"
 
 
+async def run(*cmd: str) -> str:
+    p = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                                             stderr=asyncio.subprocess.PIPE)
+    out, err = await asyncio.wait_for(p.communicate(), 5)
+    if p.returncode:
+        raise OSError(err.decode(errors="replace").strip()[:200])
+    return out.decode(errors="replace")
+
+
 async def read_header(loop, conn: socket.socket) -> dict:
     buf = b""
     while not buf.endswith(b"\n"):
@@ -126,6 +166,7 @@ class Gateway:
         self.frame: asyncio.Future | None = None
         self.state = "idle"
         self.watch: list[str] = []
+        self.link: dict = {}                  # the last round trip to the phone and back
         self.hear = opus.Decoder(MIC_SR)
         self.cut_at = 0.0
         self.played_until = 0.0
@@ -219,6 +260,8 @@ class Gateway:
             self.camera_on = bool(m["on"])
         elif t == "watch":
             self.watch = [w for w in m["what"] if w in FEEDS]
+        elif t == "pong":
+            self.link = {"ts": time.time(), "ms": round((time.monotonic() - m["at"]) * 1000)}
         elif t == "chat":
             self.spawn(self.chat(str(m["text"])))
         elif t == "cut_ok":
@@ -258,26 +301,56 @@ class Gateway:
         if why:
             await self.tell(t="note", text=f"No answer yet ({why})")
 
+    async def read(self, name: str):
+        src = FEEDS[name][0]
+        if src == "link":
+            await self.tell(t="ping", at=time.monotonic())
+            return self.link                    # the answer to the ping before this one
+        if src == "console":
+            text = await run("tmux", "capture-pane", "-p", "-J", "-t", f"={self.cfg['console']}:", "-S", f"-{CONSOLE_LINES}")
+            return {"text": hide_secrets("\n".join(map(str.rstrip, text.splitlines()))).rstrip()}
+        if src == "services":
+            units = sorted(p.name for p in UNITS.glob("iris-*.service"))
+            states = (await run("systemctl", "--user", "show", "-P", "ActiveState", *units)).split()
+            return {"ts": time.time(), "units": {u[5:-8]: s for u, s in zip(units, states, strict=True)}}
+        url = self.cfg["diag"] if src == "diag" else self.cfg["orb"] + src
+        async with self.http.get(url, timeout=ClientTimeout(total=5)) as r:
+            r.raise_for_status()
+            d = await (r.text() if name == "debug" else r.json())
+        if name == "history":
+            return [{k: m.get(k) for k in ("role", "content", "ts", "modality", "source")} for m in d["messages"][-30:]]
+        return hide_secrets(d) if name == "debug" else d
+
     async def feed(self) -> None:
         """Send each watched feed when it changed. Nobody watching = no traffic at all."""
-        sent, to = {}, None
+        sent, due, to, watched, failing = {}, {}, None, None, set()
         while True:
             if self.phone is not to:
                 sent, to = {}, self.phone
-            for name in self.watch:
+            if self.watch is not watched:       # another tab was opened: read what it shows now, not in a minute
+                due, watched = {}, self.watch
+                failing &= set(watched)
+            for name in watched:
+                if time.monotonic() < due.get(name, 0):
+                    continue
+                due[name] = time.monotonic() + FEEDS[name][1] - 0.1
                 try:
-                    async with self.http.get(self.cfg["orb"] + FEEDS[name], timeout=ClientTimeout(total=3)) as r:
-                        d = await r.json()
-                    if name == "history":
-                        d = [{k: m.get(k) for k in ("role", "content", "ts")} for m in d["messages"][-30:]]
+                    d = await self.read(name)
                     # clocks tick in every snapshot: compare without them
                     key = {k: v for k, v in d.items() if k not in ("ts", "time")} if name == "snapshot" else d
                     if sent.get(name) != key:
                         await self.tell(t="feed", name=name, d=d)
                         sent[name] = key
-                except (ClientError, asyncio.TimeoutError, ValueError, KeyError):
-                    pass                    # the phone greys a feed that stops coming
-            await asyncio.sleep(FEED_S if self.watch else 0.2)
+                    failing.discard(name)
+                except (ClientError, asyncio.TimeoutError, OSError, ValueError, KeyError) as e:
+                    due[name] = time.monotonic() + 2
+                    if name not in failing:
+                        log(f"cannot read {name}: {e!r}")
+                    failing.add(name)
+            if watched and sent.get("failing") != failing:
+                await self.tell(t="feed", name="failing", d=sorted(failing))
+                sent["failing"] = set(failing)
+            await asyncio.sleep(1 if self.watch else 0.2)
 
     # ---- the voice stack (loopback) ----
     async def serve_mic(self, conn: socket.socket) -> None:

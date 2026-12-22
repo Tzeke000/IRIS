@@ -5,7 +5,11 @@ import importlib.util
 import io
 import json
 import socket
+import os
+import secrets
+import string
 import struct
+import subprocess
 import time
 import wave
 from pathlib import Path
@@ -317,10 +321,11 @@ def test_chat_feeds_and_state(tmp_path):
             await ws.send_json({"t": "watch", "what": ["snapshot", "history", "../shutdown"]})
             assert (await next_text(ws, "feed"))["name"] == "snapshot"
             assert (await next_text(ws, "feed"))["d"] == []
+            assert (await next_text(ws, "feed")) == {"t": "feed", "name": "failing", "d": []}
             await ws.send_json({"t": "chat", "text": "hi"})
             assert "timeout" in (await next_text(ws, "note"))["text"]
             f = await next_text(ws, "feed")                    # only what changed: the snapshot's clock doesn't count
-            assert f["name"] == "history" and f["d"] == [{"role": "user", "content": "hi", "ts": 1}]
+            assert f["name"] == "history" and f["d"] == [{"role": "user", "content": "hi", "ts": 1, "modality": None, "source": "chat"}]
             (tmp_path / "status.json").write_text('{"state": "thinking"}')
             assert (await next_text(ws, "state"))["v"] == "thinking"
         async with phone(g, s) as ws:                          # after a drop the new screen gets everything again
@@ -329,3 +334,79 @@ def test_chat_feeds_and_state(tmp_path):
         assert {a.rsplit("/", 1)[1] for a in asked} == {"snapshot", "history", "chat"}
         await runner.cleanup()
     scenario(tmp_path, body)
+
+
+def fake_secrets():
+    """Built here, never written down: a literal in this shape would be refused by GitHub's own scanner."""
+    r = lambda n, abc=string.ascii_letters + string.digits: "aZ9" + "".join(secrets.choice(abc) for _ in range(n - 3))  # noqa: E731
+    return {
+        "anthropic": "sk-" + "ant-oat01-" + r(80), "github": "gh" + "p_" + r(36), "tailscale": "tskey" + "-auth-" + r(20),
+        "discord": ".".join([r(26), r(6), r(38)]), "jwt": "ey" + "J" + r(20) + "." + r(40) + "." + r(43), "hex": secrets.token_hex(32),
+        "password": "hunter" + r(5), "short token": r(9),
+    }
+
+
+def test_the_console_hides_secrets():
+    for name, x in fake_secrets().items():
+        shown = {"plain": f"  + {x} ok", "header": f"curl -H 'Authorization: Bearer {x}' http://h", "json": json.dumps({"api_key": x}),
+                 "env": f"IRIS_TOKEN={x}", "yaml": f"password: {x}", "url": f"https://me:{x}@host/x"}
+        if name in ("password", "short token"):
+            del shown["plain"]                                  # a bare word is not recognisable as a secret
+        for how, line in shown.items():
+            assert x[4:] not in gw.hide_secrets(line), (name, how)
+        if len(x) > 40:                                         # broken over two lines by the program that printed it
+            half = gw.hide_secrets(f"IRIS_TOKEN={x[:30]}\n    {x[30:]}\ndone")
+            assert x[4:30] not in half and x[30:] not in half and half.endswith("done"), name
+    key = "-----BEGIN OPENSSH " + "PRIVATE KEY-----\nabc\ndef"
+    assert "abc" not in gw.hide_secrets(key)
+    for plain in ("[host] <- voice turn received; thinking...", "TRIAGE triage_1222_070009.log real=0 flaky=2 pre=2", "2a84200 helper.sh: words like 'bump'",
+                  "  . shell: cd /home/iris/IRIS; tail -5 state/helpers/phoneapp_1222.full.md", "max_tokens: 4096, tokens used 1200",
+                  "The token was refused, so I asked for a new password."):
+        assert gw.hide_secrets(plain) == plain
+
+
+def test_console_services_and_link(tmp_path, monkeypatch):
+    """The real tmux on a socket of its own, a stand-in for systemctl, and what the phone sees when either is gone."""
+    token = fake_secrets()["github"]
+    (tmp_path / "bin").mkdir()
+    ctl = tmp_path / "bin/systemctl"
+    ctl.write_text("#!/bin/sh\necho active\necho\necho failed\n")
+    ctl.chmod(0o755)
+    wants = tmp_path / "wants"
+    wants.mkdir()
+    for u in ("iris-ears.service", "iris-stack.service", "other.service", "iris-x.path"):
+        (wants / u).touch()
+    monkeypatch.setattr(gw, "UNITS", wants)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
+    monkeypatch.setenv("TMUX_TMPDIR", str(tmp_path))
+    monkeypatch.delenv("TMUX", raising=False)
+
+    async def body(g, s):
+        async with phone(g, s) as ws:
+            await ws.send_json({"t": "watch", "what": ["console"]})
+            assert (await next_text(ws, "feed")) == {"t": "feed", "name": "failing", "d": ["console"]}      # no session: say so
+            subprocess.run(["tmux", "new-session", "-d", "-s", "iris", "-x", "60", "-y", "10", f"echo first; echo key {token}; echo last; sleep 60"], check=True)
+            f = await next_text(ws, "feed")
+            while f["name"] == "console" and "last" not in f["d"]["text"]:
+                f = await next_text(ws, "feed")
+            assert f["d"]["text"] == "first\nkey [hidden]\nlast"
+            assert (await next_text(ws, "feed"))["d"] == []
+            await ws.send_json({"t": "watch", "what": ["services", "link"]})
+            f = await next_text(ws, "feed")
+            assert f["name"] == "services" and f["d"]["units"] == {"ears": "active", "stack": "failed"}
+            ping = await next_text(ws, "ping")
+            await asyncio.sleep(0.05)
+            await ws.send_json({"t": "pong", "at": ping["at"]})
+            while (f := await next_text(ws, "feed"))["name"] != "link" or not f["d"]:
+                pass
+            assert 50 <= f["d"]["ms"] < 1000
+            await ws.send_json({"t": "watch", "what": []})                                    # tab closed: silence
+            await asyncio.sleep(0.3)
+            with pytest.raises(asyncio.TimeoutError):
+                while True:
+                    m = await ws.receive(timeout=2.5)
+                    assert m.type != aiohttp.WSMsgType.TEXT or json.loads(m.data)["t"] not in ("feed", "ping"), m.data
+    try:
+        scenario(tmp_path, body)
+    finally:
+        subprocess.run(["tmux", "kill-server"])                 # the private socket's server only (TMUX_TMPDIR)
