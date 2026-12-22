@@ -30,7 +30,6 @@ Pairs with wren_smartturn.py (end-of-turn), wren_pace.py (utterance-level baseli
 """
 from __future__ import annotations
 
-import os
 import sys
 import time
 from pathlib import Path
@@ -85,7 +84,7 @@ def _pitch_dir_librosa(span: np.ndarray) -> str:
     f0, voiced_flag, _ = librosa.pyin(
         span.astype(np.float32),
         fmin=librosa.note_to_hz("C2"),
-        fmax=librosa.note_to_hz("C7"),
+        fmax=1000,        # same arrow as C7 (2093 Hz) on 50 of 51 of his words, never the opposite, half the time
         sr=SAMPLE_RATE,
         hop_length=160,
     )
@@ -198,16 +197,8 @@ def _sentence_tag(features: Sequence[WordFeatures], total_s: float) -> str:
 
 # ── core analysis ─────────────────────────────────────────────────────────────
 
-# PITCH_TIME_BUDGET_S: hard budget for the per-word pitch pass (Wren's scar, adopted
-# 2026-07-06 letter 118ed9402b61: inline pyin on a long utterance blew her listen timeout
-# — words captured, never returned). Enrich runs INLINE in-call on my box too (Zeke's
-# 2026-06-17 call), so an unbudgeted pitch loop is unbounded per-turn latency. Once the
-# cumulative pitch time crosses the budget, remaining words get pitch "?" (emphasis and
-# pauses — cheap numpy — still computed for every word). Env-tunable.
-# 11-02 voice-delay pass: librosa.pyin costs ~0.3 s PER WORD, and the 1.5 s budget was hit on ~80 of today's
-# turns, so pitch alone added ~1.5 s to nearly every reply (speech end -> my first sound p50 8.7 s). The budget is
-# now 0.4 s, and the LAST word is always pitched first: its rise/fall is the question-vs-statement signal that matters.
-PITCH_TIME_BUDGET_S = float(os.environ.get("IRIS_PITCH_TIME_BUDGET_S", "0.4"))
+# Only the LAST word gets a pitch direction: rise/fall there is question vs statement, and enrich() shows nothing else
+# of it. (Until 12-22 every word was pitched up to a 0.4 s budget: ~0.4 s of silence per turn for marks nobody saw.)
 
 
 def _extract_features(audio: np.ndarray, words_data) -> list[WordFeatures]:
@@ -216,16 +207,7 @@ def _extract_features(audio: np.ndarray, words_data) -> list[WordFeatures]:
 
     features: list[WordFeatures] = []
     prev_end = None
-    pitch_spent = 0.0
-    pitch_budget_hit = False
     words_data = list(words_data)
-    last_pitch = None
-    if words_data:   # the final word first, outside the budget (question rise); reused in the loop below
-        lw = words_data[-1]
-        ls = float(getattr(lw, "start", 0.0)); le = float(getattr(lw, "end", ls))
-        _t0 = time.time()
-        last_pitch = _pitch_direction(audio, ls, le if le > ls else ls + 0.05)
-        pitch_spent += time.time() - _t0
     n_words = len(words_data)
     for wi, w in enumerate(words_data):
         word = getattr(w, "word", str(w)).strip()
@@ -237,18 +219,7 @@ def _extract_features(audio: np.ndarray, words_data) -> list[WordFeatures]:
         pause_before = max(0.0, start - prev_end) if prev_end is not None else 0.0
         rms = _word_rms(audio, start, end)
         ratio = rms / utterance_rms if utterance_rms > 0 else 1.0
-        if wi == n_words - 1 and last_pitch is not None:
-            pitch = last_pitch
-        elif pitch_spent < PITCH_TIME_BUDGET_S:
-            _t0 = time.time()
-            pitch = _pitch_direction(audio, start, end)
-            pitch_spent += time.time() - _t0
-        else:
-            pitch = "?"
-            if not pitch_budget_hit:
-                pitch_budget_hit = True
-                print(f"[prosody] pitch budget hit ({PITCH_TIME_BUDGET_S}s) — "
-                      f"remaining words unpitched (non-fatal)", file=sys.stderr)
+        pitch = _pitch_direction(audio, start, end) if wi == n_words - 1 else "?"
         features.append(WordFeatures(
             word=word,
             start=start,
@@ -330,10 +301,7 @@ def enrich(audio_f32_16k: np.ndarray, all_words: list) -> str:
             w = "*" + w + "*"                     # he leaned on this word
         toks.append(w)
     marked = " ".join(toks)
-    end_pitch = next((wf.pitch_dir for wf in reversed(features)
-                      if wf.pitch_dir not in ("flat", "?")), None)
-    if end_pitch:
-        marked += {"rise": " ↗", "fall": " ↘"}.get(end_pitch, "")
+    marked += {"rise": " ↗", "fall": " ↘"}.get(features[-1].pitch_dir, "")
     sent_tag = _sentence_tag(features, total_s)
     return "\n".join(p for p in (marked, sent_tag) if p)
 

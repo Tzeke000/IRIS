@@ -193,7 +193,9 @@ FILLER_MIN_AUDIO_S = 0.5             # cough-guard: never early-fire on shorter 
 # the spelling. (Dropped "Mm-hmm." and "So," from the prior set.)
 # Zeke 10-09 (Fish mouth): he WANTS thinking sounds — "uhhh" and "hmmm" while I think. Fish voices
 # hums as hums (unlike StyleTTS2, which spelled them); ear-test with him pending (10-09).
-CALL_FILLERS = ("Hmm.", "Okay.", "Uh...", "Right.", "Hmm, let's see.", "Um...", "Yeah.", "Hmm, okay.", "I see.", "Um, right.")   # standard spellings (research 10-09)
+# 12-22: thinking sounds only. "Yeah." / "Okay." / "I see." / "Right." came out before I had read his words, so they
+# agreed with whatever he had said.
+CALL_FILLERS = ("Hmm.", "Uh...", "Hmm, let's see.", "Um...")   # standard spellings (research 10-09)
 
 GRACE_RESUME_TIMEOUT = 1.8             # after a cue-ending, how long to wait for him to resume
 MAX_GRACE_ROUNDS = 3                   # cap so a stutter can't loop the mic forever

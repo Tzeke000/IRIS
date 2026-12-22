@@ -345,10 +345,12 @@ EV_LIVE_SOURCES = ("voice", "vr")
 EV_LIVE_REOFFER_S = float(os.environ.get("IRIS_V3_LIVE_REOFFER_S", "600"))      # 10 min
 EV_LETTER_REOFFER_S = float(os.environ.get("IRIS_V3_LETTER_REOFFER_S", str(48 * 3600)))
 EV_BUSY_TIMEOUT_S = float(os.environ.get("IRIS_V3_BUSY_TIMEOUT_S", "2"))   # never stall the loop long
-_EV = {"store": None, "turn_n": 0, "owner": None, "trace": None, "turn_evs": [], "first_speak_ts": None}
+_EV = {"store": None, "turn_n": 0, "owner": None, "trace": None, "turn_evs": [], "first_speak_ts": None,
+       "first_token_ts": None}
 # Voice latency stage stamps (V3 spec §4 / phase-1 step 1.4, 2026-11-01). A voice event's meta gets
 #   speech_end_ts  his last voiced frame            (daemon capture)
 #   stt_done_ts    final transcription finished     (daemon listen)
+#   first_token_ts the model's first word of the reply
 #   first_speak_ts my first sentence of the turn handed to the mouth (= the decision to speak)
 #   first_audio_ts that turn's first sample left the mouth (daemon play_stamps, filled after the turn)
 # so scripts/server/latency_report.py can split mic->recognition and decision->playback.
@@ -474,7 +476,7 @@ def _ev_speak_stamp():
         return None
 
 
-def _ev_first_audio_fill(eids, owner, first_speak_ts, wait_s=None, poll_s=0.5):
+def _ev_first_audio_fill(eids, owner, first_speak_ts, wait_s=None, poll_s=0.5, first_token_ts=None):
     """After a spoken turn: ask the daemon when that turn's first audio went out (it is known only
     once the first chunk has finished playing) and merge first_speak_ts / first_audio_ts into the
     turn's events. Blocking - run on a thread. An older daemon without play_stamps answers
@@ -498,6 +500,8 @@ def _ev_first_audio_fill(eids, owner, first_speak_ts, wait_s=None, poll_s=0.5):
                 break
             time.sleep(poll_s)
         upd = {"first_speak_ts": first_speak_ts}
+        if first_token_ts is not None:
+            upd["first_token_ts"] = first_token_ts
         if fa is not None:
             upd["first_audio_ts"] = fa
         for eid in eids:
@@ -557,7 +561,7 @@ def _ev_turn_begin(eids, source, msg_id, sender):
         _EV["turn_n"] += 1
         _EV["owner"] = "host-turn:" + str(_EV["turn_n"]) + "@" + str(os.getpid())
         _EV["turn_evs"] = []
-        _EV["first_speak_ts"] = None
+        _EV["first_speak_ts"] = _EV["first_token_ts"] = None
         _EV["trace"] = eids[0] if eids else None
         _ev_set(eids, "assigned", None, _EV["owner"])
         for eid in eids:
@@ -599,12 +603,13 @@ def _ev_turn_end(handled):
                               "events": evs})
         if evs and _EV.get("first_speak_ts") is not None:
             threading.Thread(target=_ev_first_audio_fill, args=(evs, _EV["owner"], _EV["first_speak_ts"]),
+                             kwargs={"first_token_ts": _EV["first_token_ts"]},
                              name="ev-first-audio", daemon=True).start()
     except Exception as e:  # noqa: BLE001
         _ev_err("turn end", e)
     finally:
         _EV["turn_evs"] = []
-        _EV["first_speak_ts"] = None
+        _EV["first_speak_ts"] = _EV["first_token_ts"] = None
         _EV["trace"] = None
 
 
@@ -3963,6 +3968,8 @@ async def stream_consumer(client, turn, boundary):
                     delta = ev.get("delta", {}) or {}
                     if delta.get("type") == "text_delta":
                         tok = delta.get("text", "")
+                        if speaking_turn and _EV["first_token_ts"] is None:
+                            _EV["first_token_ts"] = time.time()
                         # My words stream in iris-blue (reset after each token so the
                         # host's own status lines and Zeke's text stay plain).
                         print(_IRIS_BLUE + tok + _ANSI_RESET, end="", flush=True)

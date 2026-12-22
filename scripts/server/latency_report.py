@@ -66,6 +66,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 VOICE_STAGES = {   # stage -> (start meta key, end meta key)
     "speech_end->stt_done": ("speech_end_ts", "stt_done_ts"),
+    "stt_done->first_token": ("stt_done_ts", "first_token_ts"),       # ears hand-off + queue + the model's first word
+    "first_token->first_speak": ("first_token_ts", "first_speak_ts"),
     "first_speak->first_audio": ("first_speak_ts", "first_audio_ts"),
     "speech_end->first_audio": ("speech_end_ts", "first_audio_ts"),
 }

@@ -367,6 +367,7 @@ def ledger(tmp_path, monkeypatch):
 
 @pytest.fixture()
 def wenv(ledger, tmp_path, monkeypatch):
+    monkeypatch.setenv("IRIS_CPU_POOL", "0")      # the cpuplan.sh call (11-24) is not the job these tests count
     monkeypatch.setenv("IRIS_WORKER_DB", str(tmp_path / "jobs.sqlite"))
     spec = importlib.util.spec_from_file_location("iris_worker_smallfix", ROOT / "scripts" / "server" / "worker.py")
     w = importlib.util.module_from_spec(spec)

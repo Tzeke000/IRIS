@@ -193,12 +193,18 @@ def enroll(name: str, audio_f32_16k: np.ndarray) -> int:
     return int(emb.shape[0])
 
 
+_last: tuple = (None, None)      # (audio array, result): the self-voice gate and the speaker tag ask about the same array
+
+
 def identify(audio_f32_16k: np.ndarray) -> dict:
     """Score this utterance against all enrolled profiles.
 
     Returns {"best": name|None, "score": float, "scores": {name: float},
              "n_profiles": int}. Requires warm session (raises if cold).
     """
+    global _last
+    if _last[0] is audio_f32_16k:
+        return _last[1]
     profs = _load_profiles()
     if not profs:
         return {"best": None, "score": 0.0, "scores": {}, "n_profiles": 0}
@@ -211,8 +217,9 @@ def identify(audio_f32_16k: np.ndarray) -> dict:
         sims = (arr / norms) @ emb
         scores[name] = float(np.max(sims))   # MAX-pool over the speaker's samples
     best = max(scores, key=scores.get)
-    return {"best": best, "score": scores[best], "scores": scores,
-            "n_profiles": len(profs)}
+    out = {"best": best, "score": scores[best], "scores": scores, "n_profiles": len(profs)}
+    _last = (audio_f32_16k, out)
+    return out
 
 
 # ── self-test ─────────────────────────────────────────────────────────────────
